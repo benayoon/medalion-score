@@ -22,7 +22,7 @@ function setStart(id, reset = false) {
   }
   return all[id];
 }
-import { report as bandReport, band, openBand, bandLabel, onBand, setReady as bandReady } from './band.js';
+import { report as bandReport, band, openBand, bandLabel, onBand, setReady as bandReady, leadOpts, setLeadOpt, setFollow } from './band.js';
 import { instIcon, withInst } from './instruments.js';
 import { readKeyLabel } from './concert.js';
 import { liveReason, isPhone, partFor, showSongs, prepareShow } from './prepare.js';
@@ -236,6 +236,43 @@ class Viewer {
     const b = this.top.querySelector('.band-badge');
     const label = bandLabel();
     if (b) { b.querySelector('span').textContent = label || t('להקה'); b.classList.toggle('on', !!band.role); }
+    this.paintFollow();
+  }
+  // in a show with a band: following on or off in one tap (the leader for everyone, a musician for itself).
+  // One button kept and repainted in place, so a tap is never lost under a new copy of it
+  followChip() {
+    if (!this._follow) {
+      this._follow = h('button', { class: 'ps-follow' });
+      this._follow.onclick = e => {
+        e.stopPropagation();
+        if (band.role === 'leader') {
+          const on = !leadOpts().lead;
+          setLeadOpt('lead', on);
+          toast(on ? t('הנגנים עוקבים אחריך') : t('המעקב כבוי: כל נגן עובר בשירים לבד'), 2500);
+        } else if (band.role === 'member') {
+          if (band.last && band.last.lead === false) return toast(t('הלידר כיבה את המעקב: כל נגן עובר לבד'), 2500);
+          const on = !band.follow;
+          setFollow(on);
+          toast(on ? t('עוקב אחרי הלידר') : t('המעקב כבוי: אתה מדפדף ועובר שירים לבד'), 2500);
+        }
+      };
+    }
+    this.paintFollow();
+    return this._follow;
+  }
+  paintFollow() {
+    const b = this._follow; if (!b) return;
+    let on = false; let label = '';
+    if (band.role === 'leader') { on = leadOpts().lead; label = on ? t('מעקב: פועל') : t('מעקב: כבוי'); }
+    else if (band.role === 'member') {
+      const leaderOff = band.last && band.last.lead === false;
+      on = !leaderOff && band.follow;
+      label = leaderOff ? t('כל אחד לבד') : on ? t('עוקב אחרי הלידר') : t('לא עוקב');
+    }
+    b.hidden = !band.role;
+    b.classList.toggle('on', on);
+    b.textContent = label; b.setAttribute('aria-label', label);
+    b.title = band.role === 'leader' ? t('האם השיר והדף שלך עוברים לכל הנגנים') : t('האם לעבור עם הלידר לשיר ולדף שלו');
   }
 
   // ---------------------------------------------------------------- navigation
@@ -401,6 +438,7 @@ class Viewer {
       this.engine ? h('span', { class: 'ps-page', dir: 'ltr' }, this.engine.label()) : null,
       timer,
       clock,
+      this.followChip(),
       fullscreenButton('btn ghost ps-fs'),
       h('button', { class: 'btn ghost ps-exit', 'aria-label': t('לחיצה ארוכה ליציאה ממצב הופעה') }, icon('close')),
     ].filter(Boolean));

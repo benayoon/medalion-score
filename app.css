@@ -688,3 +688,6 @@ body.in-viewer .guest { display: none; }
 .guest-parts .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; }
 .guest-parts .chip .ic svg { width: 18px; height: 18px; }
 .guest-card .hint.center { text-align: center; }
+.ps-follow { flex: none; min-height: 28px; padding: 2px 12px; border-radius: 14px; border: 1px solid #555; background: transparent; color: #a8a59d; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.ps-follow.on { border-color: var(--ok); color: #fff; background: rgba(44, 122, 75, .55); }
+.ps-follow[hidden] { display: none; }
