@@ -112,6 +112,11 @@ export function home() {
   else if (x.status === 'connecting') body = h('div', { class: 'guest-card center' }, h('div', { class: 'spinner' }), h('p', {}, t('מתחבר למנהל ההופעה…')));
   else if (x.status === 'failed') body = failedView();
   else body = showView();
+  // the leader's state comes every 2 s: the screen is redrawn only when what it shows changed, so a finger
+  // on a button is never lost under a new copy of it
+  const sig = head.outerHTML + body.outerHTML;
+  if (root._sig === sig && root.childNodes.length) return;
+  root._sig = sig;
   root.replaceChildren(head, body);
 }
 
