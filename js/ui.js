@@ -69,6 +69,9 @@ export const ICON = {
   tag: P('<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/>'),
   edit: P('<path d="M4 20h4L19 9l-4-4L4 16z"/>'),
   loop: P('<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 01-3 3H3"/>'),
+  fullscreen: P('<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>'),
+  unfullscreen: P('<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>'),
+  qr: P('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2"/>'),
   mac: P('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/>'),
 };
 
@@ -175,3 +178,25 @@ export function onLongPress(el, fn, ms = 600) {
   el.addEventListener('pointercancel', cancel);
   el.addEventListener('contextmenu', e => e.preventDefault());
 }
+
+// full screen, where the browser allows it (iPad Safari, Android, computers; not iPhone Safari, and not
+// needed in the app added to the home screen)
+const standalone = () => !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
+export const canFullscreen = () => !standalone() && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+export const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+export function toggleFullscreen() {
+  const d = document; const el = d.documentElement;
+  try {
+    const r = isFullscreen() ? (d.exitFullscreen || d.webkitExitFullscreen).call(d) : (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+    if (r && r.catch) r.catch(() => {});
+  } catch { /* not allowed here */ }
+}
+// a button that shows the state; null where full screen is not possible
+export function fullscreenButton(cls = 'btn ghost') {
+  if (!canFullscreen()) return null;
+  const b = h('button', { class: cls + ' fs-btn', onclick: e => { e.stopPropagation(); toggleFullscreen(); } });
+  paintFs(b);
+  return b;
+}
+function paintFs(b) { const on = isFullscreen(); b.replaceChildren(icon(on ? 'unfullscreen' : 'fullscreen')); b.title = on ? t('יציאה ממסך מלא') : t('מסך מלא'); b.setAttribute('aria-label', b.title); }
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => document.querySelectorAll('.fs-btn').forEach(paintFs));

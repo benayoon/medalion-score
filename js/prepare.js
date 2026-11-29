@@ -20,7 +20,10 @@ export function partFor(s, item = null) {
   const m = store.metaFor(s.id);
   if (m.part != null) return m.part;
   if (s.version.parts.length) {
-    const i = matchPart(s.version.parts, store.state.settings.partWords);
+    const g = store.state.guest;
+    // a guest has only the parts of the instrument: the one picked (2nd trumpet), in the same place in each song
+    if (g && g.partIdx != null && s.version.parts.length) return s.version.parts[Math.min(g.partIdx, s.version.parts.length - 1)].name;
+    const i = matchPart(s.version.parts, g ? g.words : store.state.settings.partWords);
     return i >= 0 ? s.version.parts[i].name : '';
   }
   return '';

@@ -6,6 +6,19 @@ import { currentViewer } from './viewer.js';
 
 async function main() {
   await store.load();
+  // the leader's public link (#j=…): a guest who only reads the show, with no library around it
+  const { linkToken } = await import('./guest.js');
+  const link = linkToken();
+  // a link opened in a tab already on the site
+  window.addEventListener('hashchange', () => { const l = linkToken(); if (l && (!store.state.guest || l.topic !== store.state.guest.topic)) location.reload(); });
+  if (link) {
+    if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+    const { startGuest } = await import('./guest.js');
+    await startGuest(link);
+    return;
+  }
+  // what a guest session left here (the PDFs of a show that ended or was left open)
+  if (store.state.local.some(s => s.guest) || store.state.setlists.some(l => l.guest)) await (await import('./guestpack.js')).purgeGuest(null);
   renderLibrary();
 
   if ('serviceWorker' in navigator && window.isSecureContext) {

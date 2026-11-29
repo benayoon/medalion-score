@@ -3,11 +3,12 @@
 // follows it in its own part: by measure, so each part turns at the right place. Songs and setlists the
 // musicians are missing come from the leader automatically. The leader can send short cues to everyone.
 import { h, toast, sheet, toggle, icon, confirmBox } from './ui.js';
-import { t, locale } from './i18n.js';
+import { t, locale, lang } from './i18n.js';
 import * as store from './store.js';
 import { Peer } from './net.js';
-import { instIcon } from './instruments.js';
-import { newRelay, fromToken, token, listen, post, randomId, deviceId } from './relay.js';
+import { instIcon, instrumentOf, PICKS } from './instruments.js';
+import { matchPart } from './music.js';
+import { newRelay, fromToken, token, listen, post, randomId, deviceId, publicLink, isJoinLink } from './relay.js';
 
 export const band = {
   role: null,          // null | 'leader' | 'member'
@@ -22,11 +23,25 @@ export const band = {
   control: false,      // member: this iPad turns the pages for everyone
   controller: null,    // everyone: the name of who turns the pages, when it is not the leader
 };
+// the leader's choice for everyone: musicians open the song the leader is on (lead), and turn the pages with
+// the leader (turns, only with lead). Off: each musician moves through the setlist alone.
+export const leadOpts = () => ({ lead: store.state.settings.bandLead !== false, turns: store.state.settings.bandTurns !== false });
+export async function setLeadOpt(k, v) {
+  store.setSetting(k === 'lead' ? 'bandLead' : 'bandTurns', v);
+  changed();
+  const { currentViewer } = await viewerMod();
+  if (band.role === 'leader') { if (currentViewer()) report(currentViewer()); else if (band.lastState) { Object.assign(band.lastState, leadOpts(), { seq: ++band.seq, at: Date.now() }); broadcast(band.lastState); } }
+}
 const listeners = new Set();
 export const onBand = fn => { listeners.add(fn); return () => listeners.delete(fn); };
 const changed = () => listeners.forEach(fn => { try { fn(); } catch (e) { console.error(e); } });
 
-const me = () => ({ name: store.state.settings.profileName || t('נגן'), instrument: store.state.settings.instrument || '' });
+// a guest (opened the public link) is known by the instrument picked there, not by this device's settings
+const me = () => {
+  const g = store.state.guest;
+  if (g) return { name: g.name || t(g.instrument) || t('נגן'), instrument: g.instrument || '', guest: true };
+  return { name: store.state.settings.profileName || t('נגן'), instrument: store.state.settings.instrument || '' };
+};
 const viewerMod = () => import('./viewer.js');
 
 // ---------------------------------------------------------------- leader
@@ -109,24 +124,40 @@ export async function report(v) {
   const controlling = band.role === 'member' && band.control && band.leader;
   if (band.role !== 'leader' && !controlling) return;
   if (band.role === 'leader' && band.controlBy) return;   // someone else turns the pages now
-  const st = { t: 'state', seq: ++band.seq, at: Date.now(), song: null };
+  const st = { t: 'state', seq: ++band.seq, at: Date.now(), song: null, ...(controlling ? {} : leadOpts()) };
   if (v && v.score) {
     const s = v.score;
     st.song = { hash: store.songHash(s), title: s.title, file: s.fileName || s.title };
     st.semis = v.semis; st.perform = !!v.perform;
     const pos = v.engine && v.engine.position ? v.engine.position() : null;
     if (pos) { st.measure = pos.measure; st.frac = pos.frac; }
-    if (v.setlist) {
-      st.setlist = { id: v.setlist.id, name: v.setlist.name, items: v.setlist.items.map(it => {
-        const x = store.scoreById(it.scoreId);
-        return { hash: store.songHash(x), title: x ? x.title : '?', file: x ? x.fileName || x.title : '', semis: it.semis ?? store.metaFor(it.scoreId).semis ?? 0, note: it.note || '' };
-      }) };
-      st.index = v.index;
-    }
+    if (v.setlist) { st.setlist = setlistState(v.setlist); st.index = v.index; band.showList = v.setlist.id; }
+  }
+  // between songs (the leader in the library): the show's setlist stays, so musicians keep loading it
+  if (!st.setlist && band.role === 'leader' && band.showList) {
+    const l = store.state.setlists.find(x => x.id === band.showList);
+    if (l) { st.setlist = setlistState(l); st.index = null; }
   }
   if (controlling) { band.leader.send(st); return; }
   band.lastState = st;
   broadcast(st);
+}
+
+const setlistState = l => ({ id: l.id, name: l.name, items: l.items.map(it => {
+  const x = store.scoreById(it.scoreId);
+  return { hash: store.songHash(x), title: x ? x.title : '?', file: x ? x.fileName || x.title : '', semis: it.semis ?? store.metaFor(it.scoreId).semis ?? 0, note: it.note || '' };
+}) });
+
+// the leader shares a show: the band starts (if it hasn't), the setlist goes to everyone now (their phones
+// load it before the first song), and the QR is on screen
+export async function shareShow(setlistId) {
+  if (band.role !== 'leader') startLeading();
+  if (setlistId) {
+    band.showList = setlistId;
+    const { currentViewer } = await viewerMod();
+    if (!currentViewer()) report(null);
+  }
+  return openBand();
 }
 
 // ---------------------------------------------------------------- handing over the page turns
@@ -165,6 +196,7 @@ export function sendCue(text) {
 // ---------------------------------------------------------------- member
 function becomeMember(peer) {
   const again = band.role === 'member';
+  wanted.clear();          // asked of a connection that is gone: asked again when the leader's state comes
   band.role = 'member'; band.leader = peer; band.control = false; band.lostLeader = null;
   if (!again) band.follow = true;
   wire(peer, null);
@@ -250,10 +282,14 @@ export function setFollow(v) {
 
 export function leaveBand() {
   const peers = band.peers; const leader = band.leader;
+  // the end of the show, said before the connections close (guests delete their PDFs on it)
+  if (band.role === 'leader') for (const m of peers) { try { if (m.peer.dc.readyState === 'open') m.peer.dc.send(JSON.stringify({ t: 'bye' })); } catch { /* closing */ } }
   closeRelay();
   clearInterval(band.beat);
-  Object.assign(band, { role: null, peers: [], leader: null, leaderInfo: null, last: null, lastState: null, controlBy: null, control: false, controller: null, lostLeader: null, joinRelay: null, retrying: false });
-  for (const m of peers) m.peer.close();
+  wanted.clear();
+  Object.assign(band, { role: null, peers: [], leader: null, leaderInfo: null, last: null, lastState: null, controlBy: null, control: false, controller: null, lostLeader: null, joinRelay: null, retrying: false, showList: null });
+  // a moment for the last message to leave
+  setTimeout(() => { for (const m of peers) m.peer.close(); }, peers.length ? 400 : 0);
   if (leader) leader.close();
   changed();
 }
@@ -279,14 +315,14 @@ function wire(peer, m) {
     changed();
   };
   peer.onMessage = msg => handle(peer, m, msg).catch(e => console.error(e));
-  peer.onFile = (meta, buf) => receiveFile(peer, meta, buf).catch(e => { console.error(e); toast(t('קבלת הקובץ נכשלה: {msg}', { msg: e.message })); });
+  peer.onFile = (meta, buf) => receiveFile(peer, meta, buf, m).catch(e => { console.error(e); toast(t('קבלת הקובץ נכשלה: {msg}', { msg: e.message })); });
 }
 
 const readyLabel = r => ' · ' + (r.none ? t('חסרים {n} שירים', { n: r.none }) : r.live ? t('מוכן: {ok}/{n} כ-PDF', { ok: r.ok, n: r.n }) : t('מוכן ({n} PDF)', { n: r.n }));
 
 async function handle(peer, m, msg) {
   if (msg.t === 'hello') {
-    if (m) m.info = { name: msg.name, instrument: msg.instrument };
+    if (m) { m.info = { name: msg.name, instrument: msg.instrument }; m.guest = !!msg.guest; }
     else band.leaderInfo = { name: msg.name, instrument: msg.instrument };
     changed();
   } else if (msg.t === 'status' && m) {
@@ -299,7 +335,7 @@ async function handle(peer, m, msg) {
     await applyState(msg);
   } else if (msg.t === 'state' && band.role === 'leader' && m && band.controlBy === m) {
     // the musician who has the page turns: follow them here and pass it on to everyone else
-    const st = { ...msg, seq: ++band.seq, at: Date.now() };
+    const st = { ...msg, ...leadOpts(), seq: ++band.seq, at: Date.now() };
     if (st.setlist) st.setlist = { ...st.setlist, id: String(st.setlist.id).replace(/^band:/, '') };
     band.lastState = st;
     for (const x of band.peers) if (x !== m && x.peer.state === 'open') x.peer.send(st);
@@ -314,7 +350,12 @@ async function handle(peer, m, msg) {
   } else if (msg.t === 'giveback' && m && band.controlBy === m) {
     await takeControl();
   } else if (msg.t === 'need') {
-    await sendSong(peer, msg.hash);
+    if (m && m.guest) { const { sendGuestSong } = await import('./guestpack.js'); await sendGuestSong(peer, m, msg.hash, msg.semis); }
+    else await sendSong(peer, msg.hash);
+  } else if (msg.t === 'bye' && band.role === 'member' && peer === band.leader) {
+    band.joinRelay = null;
+    if (store.state.guest) { const g = await import('./guest.js'); g.ended(); }
+    else { toast(t('הלידר סיים את הלהקה'), 4000); leaveBand(); }
   } else if (msg.t === 'cue') {
     showCue(msg.text);
   } else if (msg.t === 'setlist' && band.role === 'member') {
@@ -324,11 +365,14 @@ async function handle(peer, m, msg) {
 
 // ---------------------------------------------------------------- following
 const wanted = new Set();
-function need(hash) {
+// songs still on their way from the leader
+export const waiting = () => wanted.size;
+// semis: the keys it is played in (a guest gets the PDFs of those keys only)
+function need(hash, semis = [0]) {
   const from = band.role === 'member' ? band.leader : band.controlBy && band.controlBy.peer;
   if (!hash || wanted.has(hash) || store.findByHash(hash) || !from) return;
   wanted.add(hash);
-  from.send({ t: 'need', hash });
+  from.send({ t: 'need', hash, semis: [...new Set(semis.map(x => +x || 0))] });
   sendStatus();
 }
 
@@ -337,17 +381,17 @@ function mirrorSetlist(sl, announce = false) {
   let local = store.state.setlists.find(x => x.id === id);
   const items = sl.items.map(it => {
     const f = store.findByHash(it.hash);
-    if (!f) need(it.hash);
+    if (!f) need(it.hash, sl.items.filter(x => x.hash === it.hash).map(x => x.semis || 0));
     const old = local && local.items.find(x => x.hash === it.hash);
     return { uid: 'b' + it.hash, scoreId: f ? f.song.id : 'missing:' + it.hash, hash: it.hash, semis: it.semis, note: it.note, ...(old && old.part != null ? { part: old.part } : {}) };
   });
   const same = local && JSON.stringify(local.items.map(x => [x.scoreId, x.semis, x.note])) === JSON.stringify(items.map(x => [x.scoreId, x.semis, x.note])) && local.name === sl.name + t(' · לידר');
-  if (!local) { local = { id, name: sl.name + t(' · לידר'), created: Date.now(), items: [], band: true }; store.state.setlists.push(local); }
+  if (!local) { local = { id, name: sl.name + t(' · לידר'), created: Date.now(), items: [], band: true, ...(store.state.guest ? { guest: store.state.guest.topic } : {}) }; store.state.setlists.push(local); }
   if (!same) {
     local.items = items; local.name = sl.name + t(' · לידר'); store.save('setlists');
     if (announce) toast(t('הסטליסט "{name}" התקבל מהלידר', { name: sl.name }));
     // its keys engraved now, before the show (not while it plays)
-    import('./importer.js').then(m => m.prepareKeys()).catch(e => console.warn(e));
+    if (!store.state.guest) import('./importer.js').then(m => m.prepareKeys()).catch(e => console.warn(e));
   }
   return local;
 }
@@ -363,27 +407,33 @@ async function doApply(st) {
   const own = band.role === 'leader' && st.setlist && store.state.setlists.find(x => x.id === st.setlist.id);
   const sl = st.setlist ? own || mirrorSetlist(st.setlist) : null;
   changed();
+  // the leader let everyone move alone: the setlist (and its songs) only
+  if (st.lead === false && band.role === 'member') { sendStatus(); return; }
   if (!band.follow || !st.song) return;
   const f = store.findByHash(st.song.hash);
-  if (!f) { need(st.song.hash); return; }
+  if (!f) { need(st.song.hash, [st.semis || 0]); return; }
   const { openViewer, currentViewer } = await viewerMod();
   let v = currentViewer();
+  const onClose = closeTo();
   if (v && ((v.annot && v.annot.editing) || v.noteEd)) return;  // never turn the page under the pencil or the note editor
   if (sl) {
     if (!v || !v.setlist || v.setlist.id !== sl.id || v.index !== st.index) {
-      await openViewer({ setlistId: sl.id, index: st.index, perform: !!st.perform || !!(v && v.perform) });
+      await openViewer({ setlistId: sl.id, index: st.index, perform: !!st.perform || !!store.state.guest || !!(v && v.perform), onClose });
       v = currentViewer();
     }
   } else if (!v || v.scoreId !== f.song.id || v.setlist) {
-    await openViewer({ scoreId: f.song.id, perform: !!st.perform || !!(v && v.perform) });
+    await openViewer({ scoreId: f.song.id, perform: !!st.perform || !!store.state.guest || !!(v && v.perform), onClose });
     v = currentViewer();
     if (v && (st.semis || 0) !== v.semis) await v.applySemis(st.semis || 0);
   } else if ((st.semis || 0) !== v.semis) {
     await v.applySemis(st.semis || 0);
   }
-  if (v && v.followTo && st === band.last) v.followTo(st.measure, st.frac);
+  if (v && v.followTo && st === band.last && st.turns !== false) v.followTo(st.measure, st.frac);
   sendStatus();
 }
+// where a song opened by the band goes back to: the guest's screen, else the library
+export const closeTo = () => store.state.guest ? () => import('./guest.js').then(g => g.closed())
+  : () => import('./library.js').then(l => l.renderLibrary());
 
 // ---------------------------------------------------------------- songs between iPads
 const SONG_EXT = /\.(mscz|pdf|musicxml|mxl)$/i;
@@ -444,20 +494,36 @@ export async function shareFonts() {
 }
 
 const inbox = new Map();
-async function receiveFile(peer, meta, buf) {
-  const key = meta.kind + ':' + (meta.hash || 'fonts');
-  const box = inbox.get(key) || []; box[meta.i || 0] = new File([buf], meta.name); inbox.set(key, box);
-  if (box.filter(Boolean).length < (meta.n || 1)) return;
-  inbox.delete(key);
-  const { importFiles } = await import('./importer.js');
-  if (meta.kind === 'font') { await importFiles(box); return; }
-  if (!SONG_EXT.test(meta.name)) return;
-  const pdfSong = !box.some(f => /\.mscz$/i.test(f.name));
-  await importFiles(box, { sig: pdfSong ? meta.hash : null, quiet: true });
+async function receiveFile(peer, meta, buf, m = null) {
+  // a guest (the public link) only reads: nothing it sends goes into this library
+  if (m && m.guest) return;
+  let title;
+  if (meta.kind === 'gsong') {
+    if (band.role !== 'member' || peer !== band.leader) return;
+    const { receiveGuestFile } = await import('./guestpack.js');
+    title = await receiveGuestFile(meta, buf);
+    if (!title) return;
+  } else {
+    if (store.state.guest) return;          // a guest takes only its own PDFs
+    const key = meta.kind + ':' + (meta.hash || 'fonts');
+    const box = inbox.get(key) || []; box[meta.i || 0] = new File([buf], meta.name); inbox.set(key, box);
+    if (box.filter(Boolean).length < (meta.n || 1)) return;
+    inbox.delete(key);
+    const { importFiles } = await import('./importer.js');
+    if (meta.kind === 'font') { await importFiles(box); return; }
+    if (!SONG_EXT.test(meta.name)) return;
+    const pdfSong = !box.some(f => /\.mscz$/i.test(f.name));
+    await importFiles(box, { sig: pdfSong ? meta.hash : null, quiet: true });
+    title = meta.name.replace(SONG_EXT, '');
+  }
   wanted.delete(meta.hash);
-  toast(t('התקבל: {name}', { name: meta.name.replace(SONG_EXT, '') }), 2500);
+  changed();
+  if (!store.state.guest) toast(t('התקבל: {name}', { name: title }), 2500);
   sendStatus();
-  if (band.role === 'leader') for (const x of band.peers) if (x.peer !== peer && x.state.missing && x.state.missing.includes(meta.hash)) sendSong(x.peer, meta.hash).catch(() => {});
+  if (band.role === 'leader') for (const x of band.peers) if (x.peer !== peer && x.state.missing && x.state.missing.includes(meta.hash)) {
+    if (x.guest) import('./guestpack.js').then(g => g.sendGuestSong(x.peer, x, meta.hash, [0])).catch(() => {});
+    else sendSong(x.peer, meta.hash).catch(() => {});
+  }
   const after = band.last && (band.role === 'member' || band.controlBy) ? applyState(band.last) : null;
   // the last missing song of a show came: the show is made ready again with it
   if (!wanted.size && store.state.performing) Promise.resolve(after).then(() => { const v = currentViewerSync(); if (v && v.perform) v.prepareShow(); }).catch(() => {});
@@ -497,9 +563,12 @@ export async function openBand() {
     h('p', {}, h('b', {}, t('אתה הלידר. ')), band.peers.length ? t('{n} נגנים מחוברים.', { n: band.peers.filter(m => m.peer.state === 'open').length }) : t('עוד אין נגנים מחוברים.')),
     band.controlBy ? h('div', { class: 'row' }, h('span', {}, t('הדפדוף אצל '), h('b', { dir: 'auto' }, band.controlBy.info.name), t(' – כולם, גם אתה, עוקבים אחריו.')),
       h('button', { class: 'btn labeled primary', onclick: () => takeControl() }, t('החזרת הדפדוף אליי'))) : null,
+    h('div', { class: 'band-opts' },
+      toggle(t('הנגנים עוקבים אחריי (השיר שאני בו נפתח אצלם)'), leadOpts().lead, v => setLeadOpt('lead', v).then(render)),
+      leadOpts().lead ? toggle(t('כולם מדפדפים איתי ביחד'), leadOpts().turns, v => setLeadOpt('turns', v)) : h('p', { class: 'hint' }, t('כל נגן עובר בסטליסט לבד.'))),
     h('div', { class: 'list' }, ...band.peers.map(m => h('div', { class: 'li' },
       h('span', { class: 'dot ' + (m.peer.state === 'open' ? 'ok' : 'bad') }),
-      m.info.instrument ? instIcon(m.info.instrument) : null, h('b', { dir: 'auto' }, m.info.name), h('span', { class: 'muted', dir: 'auto' }, m.info.instrument ? ' · ' + t(m.info.instrument) : ''),
+      m.info.instrument ? instIcon(m.info.instrument) : null, h('b', { dir: 'auto' }, m.info.name), h('span', { class: 'muted', dir: 'auto' }, m.info.instrument ? ' · ' + t(m.info.instrument) : ''), m.guest ? h('span', { class: 'tag-guest' }, t('טלפון')) : null,
       h('span', { class: 'muted' }, ' · ' + (m.peer.state === 'lost' ? t('החיבור נחלש…') : m.peer.state !== 'open' ? t('מנותק') : band.controlBy === m ? t('מדפדף לכולם') : m.state.missing && m.state.missing.length ? t('מקבל {n} שירים…', { n: m.state.missing.length }) : m.state.follow === false ? t('לא עוקב') : t('עוקב')),
         m.state.ready ? readyLabel(m.state.ready) : ''),
       m.peer.state === 'open' && band.controlBy !== m ? h('button', { class: 'btn labeled small', onclick: () => giveControl(m) }, t('העברת הדפדוף')) : null,
@@ -536,27 +605,56 @@ export async function openBand() {
     h('div', { class: 'row' }, h('button', { class: 'btn labeled danger', onclick: () => leaveBand() }, t('התנתקות'))),
     h('p', { class: 'hint' }, t('אפשר תמיד לדפדף לבד. הדפדוף הבא של הלידר מחזיר אותך למקום שלו.')),
   ];
-  // leader: one code on screen for the whole band. Each musician scans it and is connected (through the
-  // relay); with no internet the musician shows a code back, which the leader scans from here
+  // leader: one QR for the whole band, a link to the public site: a phone's camera opens it and the
+  // musician picks an instrument (guest.js); an iPad with the app scans it in "join" and is a full member.
+  // With no internet here: the direct code, and the musician's code is scanned back from here
   let box = null; let boxPeer = null;
   const joinBox = () => {
     if (!box) {
       box = h('div', { class: 'band-join' }, h('p', { class: 'hint' }, t('מכין קוד…')));
       (async () => {
         try {
-          const { codeView } = await import('./qr.js');
-          if (boxPeer) boxPeer.close();
-          const { peer, code } = await newInvite();
-          boxPeer = peer;
-          const relay = /;R=/.test(code);
-          box.replaceChildren(await codeView(code, t('נגנים סורקים את הקוד הזה ב"הצטרפות ללידר"')),
-            h('p', { class: 'hint' }, relay ? t('כל הנגנים סורקים את אותו קוד ומתחברים לבד. מי שהחיבור שלו נופל מתחבר שוב לבד.')
-              : t('אין כאן אינטרנט: אחרי שהנגן סורק, הוא מראה קוד משלו, ואותו סורקים כאן.')),
-            h('button', { class: 'btn labeled' + (relay ? '' : ' primary'), onclick: () => scanAnswer(peer) }, t('סריקת הקוד של הנגן (בלי אינטרנט)')));
+          const { qrCanvas, codeView } = await import('./qr.js');
+          const r = navigator.onLine === false ? null : await openRelay().catch(() => null);
+          if (r) {
+            const url = publicLink(r, lang());
+            const qr = await qrCanvas(url, 640);
+            qr.classList.add('qr-public');
+            qr.onclick = () => bigQr(url);
+            const copy = h('button', { class: 'btn labeled', onclick: async () => { try { await navigator.clipboard.writeText(url); toast(t('הקישור הועתק')); } catch { toast(url, 6000); } } }, icon('copy'), t('העתקת הקישור'));
+            const share = navigator.share ? h('button', { class: 'btn labeled', onclick: () => navigator.share({ url, title: t('התווים להופעה') }).catch(() => {}) }, icon('share'), t('שליחה')) : null;
+            box.replaceChildren(
+              h('p', { class: 'code-cap' }, t('הנגנים סורקים במצלמה של הטלפון, בוחרים כלי, והתווים שלהם נטענים')),
+              qr,
+              h('div', { class: 'row center' }, h('button', { class: 'btn labeled primary', onclick: () => bigQr(url) }, icon('fullscreen'), t('QR גדול')), copy, share),
+              h('p', { class: 'hint' }, t('עובד הכי טוב כשכולם על אותה רשת Wi-Fi. מי שהחיבור שלו נופל מתחבר שוב לבד.')),
+              h('button', { class: 'btn labeled small', onclick: () => offlineBox() }, t('אין אינטרנט? קוד ישיר')));
+            return;
+          }
+          offlineBox(codeView);
         } catch (e) { box.replaceChildren(h('p', { class: 'hint' }, e.message)); }
       })();
     }
     return box;
+  };
+  const offlineBox = async codeView => {
+    if (!codeView) ({ codeView } = await import('./qr.js'));
+    box.replaceChildren(h('p', { class: 'hint' }, t('מכין קוד…')));
+    if (boxPeer) boxPeer.close();
+    const peer = new Peer();
+    const code = await peer.invite();
+    boxPeer = peer;
+    box.replaceChildren(await codeView(code, t('אייפד עם האפליקציה סורק את הקוד הזה ב"הצטרפות ללידר"')),
+      h('p', { class: 'hint' }, t('בלי אינטרנט: אחרי שהנגן סורק, הוא מראה קוד משלו, ואותו סורקים כאן.')),
+      h('button', { class: 'btn labeled primary', onclick: () => scanAnswer(peer) }, t('סריקת הקוד של הנגן')));
+  };
+  // the QR over the whole screen, to hold up or put on a stand
+  const bigQr = async url => {
+    const { qrCanvas } = await import('./qr.js');
+    const c = await qrCanvas(url, 1200);
+    const ov = h('div', { class: 'qr-overlay', onclick: () => ov.remove() },
+      h('p', {}, t('סורקים במצלמה ומקבלים את התווים')), c, h('small', {}, t('נגיעה לסגירה')));
+    document.body.append(ov);
   };
   const freshBox = () => { box = null; };
   const scanAnswer = async peer => {
@@ -595,11 +693,12 @@ export async function openBand() {
     scan = scanner(async text => {
       try {
         // one scan: through the relay, when both iPads have internet
-        if (/;R=/.test(text)) {
+        if (/;R=/.test(text) || isJoinLink(text)) {
           scan.stop();
           scan = { stop() {} };
           body.replaceChildren(h('p', { class: 'hint' }, t('מתחבר ללידר…')));
           if (await joinByRelay(text)) { scan = null; render(); return true; }
+          if (isJoinLink(text)) { toast(t('המנהל לא ענה. בדוק שמסך השיתוף פתוח אצלו'), 5000); scan = null; render(); return true; }
         }
         const answer = await join(text, () => { scan = null; render(); });
         scan = { stop() {} };   // keep the answer on screen until connected

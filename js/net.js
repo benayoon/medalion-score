@@ -12,6 +12,7 @@ import { t } from './i18n.js';
 
 const PREFIX = 'MS1';
 const CHUNK = 16 * 1024;
+const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
 
 // ---------------------------------------------------------------- codes
 function b64(bytes) { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_'); }
@@ -58,7 +59,9 @@ export function decodeCode(code) {
 // ---------------------------------------------------------------- one connection
 export class Peer {
   constructor() {
-    this.pc = new RTCPeerConnection({ iceServers: [] });
+    // a public STUN server tells each device its address on the internet, so a phone on cellular can reach
+    // the leader too (it sees only the addresses, never what is sent). Same Wi-Fi works with or without it.
+    this.pc = new RTCPeerConnection({ iceServers: navigator.onLine === false ? [] : STUN });
     // the same channel on both sides, agreed in advance: nothing else to negotiate
     this.dc = this.pc.createDataChannel('medalion', { negotiated: true, id: 0, ordered: true });
     this.dc.binaryType = 'arraybuffer';
@@ -108,7 +111,7 @@ export class Peer {
     await this.pc.setRemoteDescription({ type: 'answer', sdp });
   }
   waitOpen(ms = 20000) {
-    return Promise.race([this.opened, new Promise((_, rej) => setTimeout(() => rej(new Error(t('אין חיבור: בדוק ששני האייפדים על אותה רשת Wi-Fi'))), ms))]);
+    return Promise.race([this.opened, new Promise((_, rej) => setTimeout(() => rej(new Error(t('אין חיבור: הכי בטוח שכל המכשירים יהיו על אותה רשת Wi-Fi (מסלולר זה לא תמיד עובד)'))), ms))]);
   }
   close() { try { this.dc.close(); this.pc.close(); } catch { /* closed */ } this.setState('closed'); }
 

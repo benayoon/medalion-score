@@ -1,6 +1,6 @@
 // Score viewer: page mode (the exact PDFs exported from MuseScore) and live mode (Verovio), page turning,
 // pedal, half-page turns, jumps, pencil, metronome, reference audio, setlist + performance mode.
-import { h, $, icon, btn, toast, sheet, segmented, toggle, fmtDateTime, onLongPress, confirmBox } from './ui.js';
+import { h, $, icon, btn, toast, sheet, segmented, toggle, fmtDateTime, onLongPress, confirmBox, fullscreenButton } from './ui.js';
 import * as store from './store.js';
 import { t, locale } from './i18n.js';
 import { openPdf } from './pdfdoc.js';
@@ -28,6 +28,8 @@ import { readKeyLabel } from './concert.js';
 import { liveReason, isPhone, partFor, showSongs, prepareShow } from './prepare.js';
 
 let current = null;
+// margins cut off: when chosen, and always for a guest on a phone (every millimetre of a small screen counts)
+const cropOn = () => !!store.state.settings.crop || (!!store.state.guest && Math.min(window.innerWidth, window.innerHeight) < 600);
 let shown = null;   // the show made ready last ({ key, rep }): not again for the next song
 export const currentViewer = () => current;
 
@@ -117,6 +119,8 @@ class Viewer {
       bandReady(rep);
       shown = { key, rep };
       if (this.el && !this.el.isConnected) return rep;
+      // a guest (the public link) only gets PDFs: the guest's screen says what is still coming
+      if (store.state.guest) { if (!rep.none.length && !rep.failed.length) toast(t('ההופעה מוכנה: {n} שירים, כולם כ-PDF', { n: rep.total }), 3000); return rep; }
       const bad = [...rep.none, ...rep.failed, ...rep.live];
       if (!bad.length) { toast(t('ההופעה מוכנה: {n} שירים, כולם כ-PDF', { n: rep.total }), 3500); return rep; }
       toast('', 1);
@@ -324,24 +328,26 @@ class Viewer {
     const keyLabel = s.keysig != null ? keyAfter(s.keysig, this.semis) : semisLabel(this.semis);
     const parts = s.version.parts;
     const pdfOnly = s.hasPdf && !s.hasXml && !canEngrave(s);
+    const guest = !!store.state.guest;
     const top = [
-      btn('back', t('חזרה לספרייה'), () => this.close(), 'ghost'),
+      btn('back', guest ? t('חזרה') : t('חזרה לספרייה'), () => this.close(), 'ghost'),
       h('div', { class: 'vt-title' },
         h('strong', { dir: 'auto' }, s.title),
         this.setlist ? h('span', { class: 'muted' }, `${this.setlist.name} · ${this.index + 1}/${this.setlist.items.length}`) : (s.composer ? h('span', { class: 'muted', dir: 'auto' }, s.composer) : null)),
       // only what is used while playing; the rest is in "more"
       h('div', { class: 'vt-tools' },
-        pdfOnly ? h('button', { class: 'vt-text pdf-only', onclick: () => this.pdfOnlySheet() }, t('PDF בלבד'))
+        guest ? null : pdfOnly ? h('button', { class: 'vt-text pdf-only', onclick: () => this.pdfOnlySheet() }, t('PDF בלבד'))
           : segmented([{ value: 'page', label: t('דף') }, { value: 'live', label: t('חי') }], this.mode, m => this.setMode(m, { chosen: true })),
-        h('button', { class: 'vt-text', onclick: () => this.keySheet(), title: t('טון') },
+        guest ? (keyLabel ? h('span', { class: 'vt-text static' }, keyLabel) : null) : h('button', { class: 'vt-text', onclick: () => this.keySheet(), title: t('טון') },
           h('span', {}, keyLabel || t('טון')), this.semis ? h('small', {}, semisLabel(this.semis)) : null),
-        parts.length || this.mode === 'live' ? h('button', { class: 'vt-text vt-part', onclick: () => this.partSheet(), title: t('פרט') }, ...(this.partName || '').split(' + ').map(n => instIcon(n, { score: true })), h('span', { dir: 'auto' }, this.partName || t('פרטיטורה')), this.mode === 'live' && this.engine && this.engine.readKey && this.engine.readKey() ? h('small', { class: 'vt-readkey' }, t('ב-{key}', { key: readKeyLabel(this.engine.readKey()) })) : null) : null,
-        this.mode === 'page' ? btn('pen', t('עיפרון'), () => this.startPencil(), 'ghost') : null,
+        (guest ? parts.length > 1 : parts.length || this.mode === 'live') ? h('button', { class: 'vt-text vt-part', onclick: () => this.partSheet(), title: t('פרט') }, ...(this.partName || '').split(' + ').map(n => instIcon(n, { score: true })), h('span', { dir: 'auto' }, this.partName || t('פרטיטורה')), this.mode === 'live' && this.engine && this.engine.readKey && this.engine.readKey() ? h('small', { class: 'vt-readkey' }, t('ב-{key}', { key: readKeyLabel(this.engine.readKey()) })) : null) : null,
+        this.mode === 'page' && !guest ? btn('pen', t('עיפרון'), () => this.startPencil(), 'ghost') : null,
+        fullscreenButton(),
         this.mode === 'live' ? btn('play', t('ניגון'), () => this.engine.playSheet && this.engine.playSheet(), 'ghost') : null,
         // a running metronome stays in reach so it can be stopped
         this.metro.running ? btn('metronome', t('מטרונום'), () => this.metroSheet(), 'ghost on') : null,
         h('button', { class: 'btn ghost band-badge' + (band.role ? ' on' : ''), onclick: () => openBand(), title: t('להקה'), 'aria-label': t('להקה') }, icon('sync'), band.role ? h('span', {}, bandLabel()) : null),
-        btn('more', t('עוד'), () => this.moreSheet(), 'ghost')),
+        guest ? null : btn('more', t('עוד'), () => this.moreSheet(), 'ghost')),
     ];
     this.top.replaceChildren(...top);
     this.renderBottom();
@@ -395,6 +401,7 @@ class Viewer {
       this.engine ? h('span', { class: 'ps-page', dir: 'ltr' }, this.engine.label()) : null,
       timer,
       clock,
+      fullscreenButton('btn ghost ps-fs'),
       h('button', { class: 'btn ghost ps-exit', 'aria-label': t('לחיצה ארוכה ליציאה ממצב הופעה') }, icon('close')),
     ].filter(Boolean));
     const exit = $('.ps-exit', this.strip);
@@ -725,7 +732,7 @@ class PageEngine {
   }
   async box(i) {
     const full = await this.doc.size(i);
-    return store.state.settings.crop ? this.doc.crop(i) : { x: 0, y: 0, w: full.w, h: full.h };
+    return cropOn() ? this.doc.crop(i) : { x: 0, y: 0, w: full.w, h: full.h };
   }
   async fit(i, W, H) {
     const b = await this.box(i);
@@ -733,7 +740,7 @@ class PageEngine {
   }
   async pageEl(i, W, H, forceScale) {
     const st = store.state.settings;
-    const key = `${i}:${Math.round(W)}x${Math.round(H)}:${st.crop}:${forceScale ? forceScale.toFixed(4) : ''}`;
+    const key = `${i}:${Math.round(W)}x${Math.round(H)}:${cropOn()}:${forceScale ? forceScale.toFixed(4) : ''}`;
     if (this.cache.has(key)) return this.cache.get(key);
     const box = await this.box(i);
     const scale = forceScale || await this.fit(i, W, H);

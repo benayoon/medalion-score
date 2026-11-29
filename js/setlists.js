@@ -67,6 +67,7 @@ export function openSetlist(id) {
       h('button', { class: 'btn labeled', onclick: () => pickSongs(l, () => openSetlist(id)) }, icon('plus'), h('span', {}, t('הוספת שירים'))),
       h('button', { class: 'btn labeled', onclick: () => exportPdf(l) }, icon('share'), h('span', {}, 'PDF')),
       btn('more', t('עוד'), () => setlistMenu(l), 'ghost'),
+      h('button', { class: 'btn labeled', onclick: () => l.items.length && import('./band.js').then(b => b.shareShow(l.id)) }, icon('qr'), h('span', {}, t('שיתוף לנגנים'))),
       h('button', { class: 'btn labeled primary', onclick: () => l.items.length && openViewer({ setlistId: l.id, index: 0, perform: true, onClose: () => openSetlist(id) }) }, icon('perform'), h('span', {}, t('מצב הופעה')))));
   app.replaceChildren(h('div', { class: 'setlist' }, head, list,
     !l.items.length ? h('div', { class: 'empty' }, icon('setlist', 'big'), h('h3', {}, t('הסטליסט ריק')), h('p', {}, t('הוסף שירים מהספרייה.'))) : null));

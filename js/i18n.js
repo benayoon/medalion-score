@@ -4,7 +4,10 @@
 import EN from './i18n-en.js';
 
 let L = 'en';
-try { L = localStorage.getItem('ms-lang') === 'he' ? 'he' : 'en'; } catch { /* private mode: English */ }
+let stored = null;
+try { stored = localStorage.getItem('ms-lang'); L = stored === 'he' ? 'he' : 'en'; } catch { /* private mode: English */ }
+// a guest who opened the leader's link (#j=…&l=he) and never chose a language here: the leader's language
+try { const hl = (location.hash.match(/[#&]l=(he|en)\b/) || [])[1]; if (hl && !stored) L = hl; } catch { /* no location */ }
 
 export const lang = () => L;
 export const isHe = () => L === 'he';

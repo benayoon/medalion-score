@@ -22,9 +22,14 @@ export async function newRelay() {
 }
 // what goes into the QR (after the connection code): R=<topic>.<key>
 export const token = r => `R=${r.topic}.${b64(r.raw)}`;
-// the meeting place from a scanned code, or null when it has none (an older leader, or a code to type in)
+// the public link a phone camera opens (the site, not this copy of the app: it may run on the Mac). The key
+// is after '#', so it never reaches the web server.
+export const PUBLIC_URL = 'https://benayoon.github.io/medalion-score/';
+export const publicLink = (r, lang = '') => `${PUBLIC_URL}#j=${r.topic}.${b64(r.raw)}${lang ? '&l=' + lang : ''}`;
+export const isJoinLink = text => /[#&]j=ms[A-Za-z0-9_-]{10,40}\./.test(String(text || ''));
+// the meeting place from a scanned code or link, or null when it has none (an older leader, or a code to type in)
 export async function fromToken(code) {
-  const m = String(code || '').match(/(?:^|;)R=(ms[A-Za-z0-9_-]{10,40})\.([A-Za-z0-9_-]{20,24})(?:;|$)/);
+  const m = String(code || '').match(/(?:^|[;#&])(?:R|j)=(ms[A-Za-z0-9_-]{10,40})\.([A-Za-z0-9_-]{20,24})(?:[;&]|$)/);
   if (!m) return null;
   const raw = unb64(m[2]);
   return raw.length === 16 ? { topic: m[1], key: await importKey(raw), raw } : null;
