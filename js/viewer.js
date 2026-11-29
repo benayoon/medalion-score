@@ -323,6 +323,7 @@ class Viewer {
     this.el.classList.toggle('perform', this.perform);
     const keyLabel = s.keysig != null ? keyAfter(s.keysig, this.semis) : semisLabel(this.semis);
     const parts = s.version.parts;
+    const pdfOnly = s.hasPdf && !s.hasXml && !canEngrave(s);
     const top = [
       btn('back', t('חזרה לספרייה'), () => this.close(), 'ghost'),
       h('div', { class: 'vt-title' },
@@ -330,7 +331,8 @@ class Viewer {
         this.setlist ? h('span', { class: 'muted' }, `${this.setlist.name} · ${this.index + 1}/${this.setlist.items.length}`) : (s.composer ? h('span', { class: 'muted', dir: 'auto' }, s.composer) : null)),
       // only what is used while playing; the rest is in "more"
       h('div', { class: 'vt-tools' },
-        segmented([{ value: 'page', label: t('דף') }, { value: 'live', label: t('חי') }], this.mode, m => this.setMode(m, { chosen: true })),
+        pdfOnly ? h('button', { class: 'vt-text pdf-only', onclick: () => this.pdfOnlySheet() }, t('PDF בלבד'))
+          : segmented([{ value: 'page', label: t('דף') }, { value: 'live', label: t('חי') }], this.mode, m => this.setMode(m, { chosen: true })),
         h('button', { class: 'vt-text', onclick: () => this.keySheet(), title: t('טון') },
           h('span', {}, keyLabel || t('טון')), this.semis ? h('small', {}, semisLabel(this.semis)) : null),
         parts.length || this.mode === 'live' ? h('button', { class: 'vt-text vt-part', onclick: () => this.partSheet(), title: t('פרט') }, ...(this.partName || '').split(' + ').map(n => instIcon(n, { score: true })), h('span', { dir: 'auto' }, this.partName || t('פרטיטורה')), this.mode === 'live' && this.engine && this.engine.readKey && this.engine.readKey() ? h('small', { class: 'vt-readkey' }, t('ב-{key}', { key: readKeyLabel(this.engine.readKey()) })) : null) : null,
@@ -401,6 +403,15 @@ class Viewer {
   }
 
   // ---------------------------------------------------------------- sheets
+  // what a song that is only a PDF can and cannot do, and how to get the rest
+  pdfOnlySheet() {
+    const s = this.score;
+    const sh = sheet(t('PDF בלבד'), h('div', {},
+      h('p', {}, t('השיר הזה הוא PDF בלבד: הוא מוצג בדיוק כמו שהוא. עיפרון, דפדוף, סימניות, סטליסטים ומצב הופעה עובדים כרגיל.')),
+      h('p', {}, t('בלי MusicXML אין שינוי טון, אין מצב חי ואין עריכת תווים. בלהקה הנגנים עוברים לאותו מקום בשיר בקירוב (לפי העמוד), לא לאותה תיבה.')),
+      h('p', { class: 'hint' }, t('כדי לקבל הכול: לייצא מ-MuseScore גם MusicXML (או את קובץ ה-MuseScore עצמו) ולייבא שוב באותו שם.')),
+      s.version.score && !s.version.parts.length ? h('div', { class: 'row' }, h('button', { class: 'btn labeled', onclick: async () => { sh.close(); (await import('./split.js')).openSplit(this.scoreId, () => this.loadSong({})); } }, icon('parts'), t('חלוקה לפרטים'))) : null));
+  }
   keySheet() {
     const s = this.score;
     const base = s.keysig;
@@ -498,6 +509,7 @@ class Viewer {
       h('button', { class: 'li', onclick: () => { sh.close(); this.perform = !this.perform; store.state.performing = this.perform; if (this.perform) { this.acquireWake(); this.setLocked(true); this.prepareShow(); } this.renderChrome(); } }, icon('perform'), this.perform ? t('יציאה ממצב הופעה') : t('מצב הופעה')),
       h('button', { class: 'li', onclick: () => { sh.close(); this.addBookmark(); } }, icon('bookmark'), t('סימניה בעמוד הזה')),
       s.hasXml || canEngrave(s) ? h('button', { class: 'li', onclick: () => { sh.close(); this.startNoteEdit(); } }, icon('edit'), t('עריכת תווים')) : null,
+      s.version.score && !s.version.parts.length ? h('button', { class: 'li', onclick: async () => { sh.close(); (await import('./split.js')).openSplit(this.scoreId, () => this.loadSong({})); } }, icon('parts'), t('חלוקה לפרטים')) : null,
       h('button', { class: 'li', onclick: async () => { sh.close(); audioCtx(); (await import('./tuner.js')).openTuner(); } }, icon('tuner'), t('טיונר')),
       (this.meta.bookmarks || []).length ? h('button', { class: 'li', onclick: () => { sh.close(); this.bookmarksSheet(); } }, icon('edit'), t('עריכת סימניות')) : null,
     ];

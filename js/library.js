@@ -141,6 +141,8 @@ function badges(s) {
     s.version.dur && s.version.dur.s ? h('span', { class: 'b' }, (s.version.dur.exact ? '' : '≈') + fmtDur(s.version.dur.s)) : null,
     s.duplicate ? h('span', { class: 'b warn' }, t('כפול')) : null,
     !s.hasPdf ? h('span', { class: 'b' }, t('חי')) : null,
+    // a PDF only (no MusicXML, no MuseScore file): shown as it is, in its own key, no live mode
+    s.hasPdf && !s.hasXml && !s.version.mscz ? h('span', { class: 'b word', title: t('PDF בלבד: מוצג כמו שהוא, בלי שינוי טון ובלי מצב חי') }, t('PDF בלבד')) : null,
   ];
 }
 
@@ -201,6 +203,7 @@ function scoreMenu(s) {
     h('button', { class: 'li', onclick: () => { sh.close(); editDetails(s); } }, icon('edit'), t('עריכת פרטים ותגיות')),
     h('button', { class: 'li', onclick: () => { sh.close(); addToSetlist(s); } }, icon('setlist'), t('הוספה לסטליסט')),
     h('button', { class: 'li', onclick: () => { sh.close(); openViewer({ scoreId: s.id, perform: true, onClose: () => renderLibrary() }); } }, icon('perform'), t('פתיחה במצב הופעה')),
+    s.version.score && !s.version.parts.length ? h('button', { class: 'li', onclick: async () => { sh.close(); (await import('./split.js')).openSplit(s.id, () => renderLibrary()); } }, icon('parts'), t('חלוקה לפרטים')) : null,
     band.role ? h('button', { class: 'li', onclick: () => { sh.close(); shareSong(s.id); } }, icon('sync'), band.role === 'leader' ? t('שליחה לכל הלהקה') : t('שליחה ללידר')) : null,
     h('div', { class: 'li static' }, icon('history'), h('span', { class: 'muted', dir: 'auto' }, [
       t('גרסה {v}', { v: s.version.v }) + (s.versions.length > 1 ? ' ' + t('({n} שמורות)', { n: s.versions.length }) : ''),

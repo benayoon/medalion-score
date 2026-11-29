@@ -612,3 +612,16 @@ svg.medit .mbox.on { fill: rgba(31, 95, 209, .16); stroke: #1f5fd1; stroke-width
 .band-join .hint { text-align: center; }
 .li.prep-none, .li.prep-live { flex-direction: column; align-items: flex-start; gap: 2px; }
 .li.prep-none b { color: var(--danger); }
+
+/* split a PDF into parts */
+.split-list { display: flex; flex-direction: column; gap: 8px; max-height: 58vh; overflow: auto; margin: 8px 0; }
+.split-row { display: flex; gap: 12px; align-items: flex-start; padding: 6px; border-radius: 10px; }
+.split-row.starts { background: var(--panel-2); }
+.split-pic { width: 96px; min-height: 124px; flex: none; background: #fff; border: var(--hair); border-radius: 4px; overflow: hidden; }
+.split-pic canvas { width: 96px; height: auto; display: block; }
+.split-side { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.split-field { display: flex; align-items: center; gap: 6px; }
+.split-field .input { flex: 1; min-width: 0; }
+.split-sum { line-height: 1.7; }
+.vt-text.pdf-only { font-size: 12px; opacity: .8; }
+.b.word { direction: inherit; }

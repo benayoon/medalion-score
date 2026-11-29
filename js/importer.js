@@ -54,6 +54,7 @@ export async function importFiles(fileList, { sig = null, quiet = false } = {}) 
     try { count(await importMscz(f, i, mscz.length, roots[i])); }
     catch (e) { console.error(e); report.failed++; toast(t('הייבוא של {name} נכשל: {msg}', { name: baseOf(f.name), msg: e.message }), 5000); }
   }
+  const manyParts = [];
   if (docs.length) {
     const groups = await groupFiles(docs);
     let i = 0;
@@ -62,7 +63,8 @@ export async function importFiles(fileList, { sig = null, quiet = false } = {}) 
     for (const g of groups) {
       i++;
       if (groups.length > 3) toast(t('מייבא {i}/{n}: {name}', { i, n: groups.length, name: g.root }), 1500);
-      try { count(await addSong(g)); } catch (e) { console.error(e); report.failed++; toast(t('הייבוא של {name} נכשל: {msg}', { name: g.root, msg: e.message })); }
+      try { count(await addSong(g)); } catch (e) { console.error(e); report.failed++; toast(t('הייבוא של {name} נכשל: {msg}', { name: g.root, msg: e.message })); continue; }
+      if (g.score && !g.parts.length && !g.xml && !quiet) manyParts.push(g);
     }
   }
   if (images.length) {
@@ -73,6 +75,8 @@ export async function importFiles(fileList, { sig = null, quiet = false } = {}) 
     } catch (err) { console.error(err); toast(t('המרת התמונות נכשלה')); report.failed++; }
   }
   await store.saveNow('local');
+  // a PDF alone with several parts in it: said, so it can be split (in the song's menu)
+  if (manyParts.length === 1) setTimeout(() => hintSplit(manyParts[0]).catch(() => {}), 2500);
   // songs engraved before these fonts arrived are engraved again, with them
   if (fontFiles.length) reengraveAll().catch(e => console.warn(e));
   const msg = [
@@ -367,6 +371,28 @@ export async function saveEdited(scoreId, bytes, ops = []) {
   return res;
 }
 
+// the song's PDFs again, split into parts (split.js): a new version of the song, the old one kept.
+// score: the score's pages (null: the whole file stays the score), parts: [{ name, pdf }]
+export async function replacePdfs(scoreId, { score, parts }) {
+  const sc = store.scoreById(scoreId);
+  if (!sc) throw new Error(t('השיר לא נמצא בספרייה'));
+  const v = sc.version;
+  const song = store.state.local.find(x => x.id === scoreId);
+  const whole = score || (v.score ? await store.blobBuffer(v.score.pdfKey) : null);
+  const xmlText = v.xml ? await store.loadXml(sc) : null;
+  const g = {
+    root: song.fileName || song.title,
+    score: whole ? { buf: whole instanceof Uint8Array ? whole.buffer.slice(whole.byteOffset, whole.byteOffset + whole.byteLength) : whole } : null,
+    parts: parts.map(p => ({ name: p.name, get: async () => new Blob([p.pdf]) })),
+    xml: xmlText ? { text: xmlText, info: readXmlInfo(xmlText) } : null, partXml: {}, keys: {},
+  };
+  const r = await addMain(g);
+  // the part to open: chosen again by the player's instrument among the new parts
+  store.updateMeta(scoreId, { part: null, pinnedV: null });
+  await store.saveNow('local');
+  return r;
+}
+
 // one key of a song, engraved by MuseScore on the iPad from the song's .mscz
 const inFlight = new Map();
 export const canEngrave = score => !!(score && score.version && score.version.mscz);
@@ -477,6 +503,14 @@ function readXmlInfo(text) {
 }
 
 let pdfLibP = null;
+async function hintSplit(g) {
+  const { detectPages, groups } = await import('./split.js');
+  const buf = g.score.buf || await (await g.score.get()).arrayBuffer();
+  const pages = await detectPages(buf);
+  const n = groups(pages.map(p => p.guess)).length;
+  if (n > 1) toast(t('ב-"{name}" יש כנראה {n} פרטים. אפשר לחלק אותו: תפריט השיר ← חלוקה לפרטים', { name: g.root, n }), 7000);
+}
+
 export function pdfLib() {
   if (!pdfLibP) {
     pdfLibP = new Promise((res, rej) => {
