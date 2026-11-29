@@ -21,7 +21,7 @@ export function renderLibrary() {
   const st = store.state.settings;
   // no accept list: iPadOS greys out .musicxml/.mxl it has no type for; unknown files are skipped on import
   const file = h('input', { type: 'file', multiple: true, hidden: true });
-  file.onchange = async () => { await importFiles(file.files); file.value = ''; };
+  file.onchange = async () => { afterImport(await importFiles(file.files)); file.value = ''; };
 
   const search = h('input', { class: 'search', type: 'search', placeholder: t('חיפוש שיר, מלחין, תגית…'), value: ui.q, 'aria-label': t('חיפוש'), dir: 'auto' });
   search.oninput = () => { ui.q = search.value; renderGrid(); };
@@ -53,7 +53,7 @@ export function renderLibrary() {
 
   // drag & drop (iPad Split View / Mac browser)
   view.addEventListener('dragover', e => { e.preventDefault(); });
-  view.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) importFiles(e.dataTransfer.files); });
+  view.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) importFiles(e.dataTransfer.files).then(afterImport); });
 
   renderTagbar();
   renderGrid();
@@ -195,6 +195,11 @@ async function newSong() {
 
 function open(s) {
   openViewer({ scoreId: s.id, onClose: () => renderLibrary() });
+}
+
+// a ready setlist (.medalioz) that came in opens right away
+function afterImport(r) {
+  if (r && r.setlists && r.setlists.length) openSetlist(r.setlists[r.setlists.length - 1].id);
 }
 
 function scoreMenu(s) {

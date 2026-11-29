@@ -389,8 +389,10 @@ async function doApply(st) {
 const SONG_EXT = /\.(mscz|pdf|musicxml|mxl)$/i;
 export async function songFiles(hash) {
   const f = store.findByHash(hash);
-  if (!f) return null;
-  const { song, version: v } = f;
+  return f ? filesOfSong(f.song, f.version) : null;
+}
+// a song's files, named as the importer reads them (also for .medalioz files)
+export async function filesOfSong(song, v) {
   const root = song.fileName || song.title;
   if (v.mscz) return [{ name: root + '.mscz', data: await store.blobBuffer(v.mscz.key) }];
   const out = [];

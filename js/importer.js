@@ -33,6 +33,14 @@ export async function importFiles(fileList, { sig = null, quiet = false } = {}) 
     try { files.push(...readZip(await z.file.arrayBuffer()).map(e => ({ name: e.name, blob: () => e.blob() }))); }
     catch (e) { console.error(e); toast(t('לא הצלחתי לפתוח את {name}', { name: z.name })); }
   }
+  // ready setlists (.medalioz): their songs and the setlist itself
+  const medz = files.filter(f => ext(f.name) === 'medalioz');
+  files = files.filter(f => ext(f.name) !== 'medalioz');
+  const madeLists = [];
+  for (const f of medz) {
+    try { const { importMedalioz } = await import('./medalioz.js'); const l = await importMedalioz(f.file || new File([await f.blob()], f.name)); if (l) madeLists.push(l); }
+    catch (e) { console.error(e); toast(t('לא הצלחתי לפתוח את {name}: {msg}', { name: f.name, msg: e.message }), 5000); }
+  }
   const images = files.filter(f => ['jpg', 'jpeg', 'png', 'heic', 'heif', 'webp'].includes(ext(f.name)) || (f.file && f.file.type.startsWith('image/')));
   const mscz = files.filter(f => ext(f.name) === 'mscz');
   const fontFiles = files.filter(f => ['ttf', 'otf', 'ttc'].includes(ext(f.name)));
@@ -42,8 +50,8 @@ export async function importFiles(fileList, { sig = null, quiet = false } = {}) 
   if (fontFiles.length) await importFonts(fontFiles);
   if (other.length) toast(t('דילגתי על {n} קבצים שאינם תווים', { n: other.length }));
 
-  const report = { added: 0, updated: 0, same: 0, failed: 0, keys: 0 };
-  const count = r => { if (r.status !== 'keys') report[r.status]++; report.keys += r.keys; };
+  const report = { added: 0, updated: 0, same: 0, failed: 0, keys: 0, ids: [], setlists: [] };
+  const count = r => { if (r.status !== 'keys') report[r.status]++; report.keys += r.keys; if (r.id && !report.ids.includes(r.id)) report.ids.push(r.id); };
   // song names: the file name; "Untitled score" takes its folder's name, and the same name in two
   // folders (inside a zip) gets the folder name too, like the Mac export script
   const folderOf = n => n.split('/').slice(-2, -1)[0] || '';
@@ -86,7 +94,8 @@ export async function importFiles(fileList, { sig = null, quiet = false } = {}) 
     report.keys ? t('{n} טונים מ-MuseScore נוספו', { n: report.keys }) : '',
     report.failed ? t('{n} נכשלו', { n: report.failed }) : '',
   ].filter(Boolean).join(' · ');
-  if (msg && !quiet) toast(msg, 4000);
+  if (msg && !quiet && !madeLists.length) toast(msg, 4000);
+  report.setlists = madeLists;
   return report;
 }
 
@@ -176,7 +185,7 @@ async function addSong(g) {
   let keys = 0;
   for (const [semis, kg] of Object.entries(g.keys || {})) if (await attachKey(song, version, +semis, kg)) keys++;
   if (keys) store.save('local');
-  return { status: status || (keys ? 'keys' : 'same'), keys };
+  return { status: status || (keys ? 'keys' : 'same'), keys, id: song && song.id };
 }
 
 async function readSet(g) {
@@ -312,7 +321,7 @@ async function importMscz(f, i, n, root = baseOf(f.name)) {
   const buf = await (await f.blob()).arrayBuffer();
   const sig = 'mscz-' + await signature([buf]) + '-f' + await fontsHash();
   const song = store.state.local.find(s => keyOf(s.fileName || s.title) === keyOf(root));
-  if (song && song.versions.some(v => v.sig === sig)) return { status: 'same', keys: 0 };
+  if (song && song.versions.some(v => v.sig === sig)) return { status: 'same', keys: 0, id: song.id };
   const label = n > 1 ? `${i + 1}/${n} ` : '';
   const r = await engraveMscz(buf, 0, { onStep: (k, n) => toast(t('MuseScore כותב {label}{name}{step}…', { label, name: root, step: n > 1 ? ` (${k}/${n})` : '' }), 2500) });
   const g = engraved(root, r);

@@ -222,6 +222,7 @@ function setlistMenu(l) {
         store.save('templates'); toast(t('נשמר כתבנית'));
       },
     }, icon('bookmark'), t('שמירה כתבנית')),
+    h('button', { class: 'li', onclick: async () => { sh.close(); (await import('./medalioz.js')).exportSetlist(l); } }, icon('share'), h('span', {}, t('קובץ סטליסט מוכן'), ' ', h('bdi', { dir: 'ltr' }, '(.medalioz)'))),
     h('button', { class: 'li', onclick: () => { sh.close(); exportKeysList(); } }, icon('key'), t('רשימת טונים ל-MuseScore')),
     band.role === 'leader' ? h('button', { class: 'li', onclick: () => { sh.close(); shareSetlist(l.id); } }, icon('sync'), t('שליחה לכל הלהקה')) : null,
     h('button', {
