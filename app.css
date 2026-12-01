@@ -691,3 +691,83 @@ body.in-viewer .guest { display: none; }
 .ps-follow { flex: none; min-height: 28px; padding: 2px 12px; border-radius: 14px; border: 1px solid #555; background: transparent; color: #a8a59d; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .ps-follow.on { border-color: var(--ok); color: #fff; background: rgba(44, 122, 75, .55); }
 .ps-follow[hidden] { display: none; }
+
+/* ---------------------------------------------------------------- chord chart */
+/* MuseScore's own hand-written jazz font (MuseJazz Text, SIL OFL), as in a lead sheet */
+@font-face { font-family: 'Chart Jazz'; src: url('vendor/fonts/MuseJazzText.woff2') format('woff2'); font-display: block; }
+.viewer { --chart-ink: #111; --chart-soft: #555; --chart-mark: #111; }
+.viewer.theme-night { --chart-ink: #fff; --chart-soft: #ddd; --chart-mark: #fff; }
+.viewer.theme-sepia { --chart-ink: #2e2416; --chart-soft: #5d4e36; --chart-mark: #2e2416; }
+.viewer.mode-chart .stage { align-items: stretch; justify-content: stretch; }
+.viewer.mode-chart:not(.perform) .stage { padding: calc(var(--safe-t) + 60px) 18px calc(var(--safe-b) + 66px); }
+.viewer.mode-chart.perform .stage { padding: 4px 16px calc(var(--safe-b) + 4px); }
+.chart { flex: 1; width: 100%; height: 100%; display: flex; flex-direction: column; color: var(--chart-ink); font-family: 'Chart Jazz', -apple-system, "Helvetica Neue", Arial, sans-serif; user-select: none; -webkit-user-select: none; }
+.cc-head { flex: none; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.cc-title { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-weight: 800; font-size: clamp(17px, 3vw, 30px); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
+.cc-sub { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: clamp(13px, 2.2vw, 22px); }
+.cc-style, .cc-comp { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cc-style small, .cc-pg { font-size: .7em; color: var(--chart-soft); margin-inline-start: .6em; }
+.cc-pg { margin: 0; }
+.cc-grid { flex: 1; display: flex; flex-direction: column; font-size: var(--fs); }
+.cc-row { display: grid; grid-template-columns: repeat(4, 1fr); height: var(--rowh); flex: none; }
+.cc-bar { position: relative; display: flex; align-items: center; min-width: 0; padding: calc(var(--rowh) * .12) .12em 0 .32em; }
+.cc-bl { position: absolute; top: 20%; bottom: 6%; left: 0; display: flex; align-items: stretch; transform: translateX(-50%); color: var(--chart-ink); z-index: 1; }
+.cc-bl.end { left: auto; right: 0; transform: translateX(50%); }
+.cc-bl.bar::before { content: ''; width: 2.5px; background: currentColor; border-radius: 1px; }
+.cc-bl.dbl::before { content: ''; width: 9px; box-sizing: border-box; border-left: 2.5px solid; border-right: 2.5px solid; }
+.cc-bl.fin::before { content: ''; width: 11px; box-sizing: border-box; border-left: 2.5px solid; border-right: 6px solid; }
+.cc-bl.ropen { transform: none; left: 2px; }
+.cc-bl.rclose { transform: translateX(-100%); }
+.cc-bl.rclose.end { transform: none; right: 2px; }
+.cc-bl.rboth { transform: translateX(-50%); }
+.cc-bl .br { width: max(9px, calc(var(--fs) * .22)); display: flex; }
+.cc-bl .br svg { width: 100%; height: 100%; }
+.cc-bl .br.close svg { transform: scaleX(-1); }
+.cc-bl .dots { width: 7px; position: relative; }
+.cc-bl .dots::before, .cc-bl .dots::after { content: ''; position: absolute; left: 1px; width: 5px; height: 5px; border-radius: 50%; background: currentColor; top: calc(50% - 10px); }
+.cc-bl .dots::after { top: calc(50% + 4px); }
+.cc-bl.ropen ~ .cc-chords, .cc-bl.rboth ~ .cc-chords { margin-left: .42em; }
+.cc-bar.cc-pad { visibility: hidden; }
+.cc-reh { position: absolute; left: -.08em; top: 0; border: 2px solid var(--chart-ink); border-radius: 7px; font-weight: 700; font-size: max(12px, calc(var(--fs) * .36)); padding: 0 .22em; line-height: 1.2; z-index: 2; background: var(--stage); }
+.cc-end { position: absolute; top: 4%; left: .1em; width: 72%; border-top: 2.5px solid var(--chart-ink); font-size: max(11px, calc(var(--fs) * .32)); line-height: 1.1; padding-top: 1px; }
+.cc-marks { position: absolute; top: 3%; right: 8px; display: flex; align-items: center; gap: 5px; color: var(--chart-mark); line-height: 1; max-width: calc(100% - 14px); }
+.cc-sym { display: inline-flex; width: max(12px, calc(var(--fs) * .34)); height: max(17px, calc(var(--fs) * .48)); flex: none; }
+.cc-sym svg { width: 100%; height: 100%; }
+.cc-words { font-size: max(11px, calc(var(--fs) * .3)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-times { font-size: max(11px, calc(var(--fs) * .3)); }
+.cc-time { display: flex; flex-direction: column; font-size: max(11px, calc(var(--fs) * .34)); line-height: .95; margin-right: .25em; align-items: center; flex: none; }
+.cc-time i { font-style: normal; }
+.cc-chords { display: grid; flex: 1; min-width: 0; align-items: center; column-gap: .12em; }
+.cc-chords.n2 { font-size: .9em; }
+.cc-chords.n3 { font-size: .66em; }
+.cc-ch { min-width: 0; display: inline-flex; align-items: flex-end; white-space: nowrap; overflow: hidden; line-height: 1; padding-bottom: .3em; }
+.cc-ch.has-bass { padding-bottom: .5em; }
+.cc-ch .cr { display: inline-flex; align-items: flex-start; line-height: .9; }
+.cc-ch .cacc { font-size: .5em; line-height: 1; margin: -.12em 0 0 .03em; }
+.cc-ch .cq { display: inline-flex; flex-direction: column; justify-content: space-between; height: 1.9em; font-size: .46em; line-height: 1; margin-left: .05em; }
+.cc-ch .clo { font-size: 1.05em; line-height: .8; }
+.cc-ch .chi .tri { display: inline-block; width: .78em; height: .72em; vertical-align: -.02em; margin-right: .03em; }
+.cc-ch .chi .tri svg { width: 100%; height: 100%; display: block; }
+.cc-ch .clo.sym { font-size: 1.45em; line-height: .7; }
+.cc-ch .clo.minus { font-size: 1.9em; line-height: .5; margin-bottom: .08em; }
+.cc-ch .cbs { font-size: .48em; align-self: flex-end; margin: 0 0 -.95em -.15em; }
+.cc-ch.nc { font-size: .55em; padding-bottom: 0; }
+.cc-sim { flex: 1; display: flex; justify-content: center; }
+.cc-sim svg { width: calc(var(--fs) * .8); height: calc(var(--fs) * .6); }
+
+/* writing chords by hand on the chart */
+.cc-ink { position: absolute; inset: 0; z-index: 30; touch-action: none; cursor: crosshair; }
+.viewer.cc-writing .chrome-top, .viewer.cc-writing .chrome-bottom, .viewer.cc-writing .jumpbar { display: none !important; }
+.viewer.cc-writing .cc-bar:not(.cc-pad) { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.cc-ch.pending { color: var(--accent); }
+.cc-dock { position: absolute; left: 50%; bottom: calc(var(--safe-b) + 10px); transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 16px; background: rgba(28,28,30,.94); color: #fff; box-shadow: var(--shadow); max-width: calc(100vw - 20px); }
+.cc-dock .btn { color: #fff; }
+.cc-dock .btn.ghost { font-size: 22px; min-width: 40px; }
+.cc-dock .btn[disabled] { opacity: .35; }
+.cc-dock-hint { font-size: 13px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; padding: 0 4px; }
+.cc-pop { position: absolute; z-index: 45; display: flex; gap: 6px; padding: 6px; border-radius: 14px; background: var(--panel, #fff); color: var(--text, #111); box-shadow: var(--shadow); font-family: 'Chart Jazz', -apple-system, sans-serif; }
+.cc-pop button { border: 1px solid var(--line, #ddd); background: transparent; color: inherit; border-radius: 10px; min-width: 46px; height: 46px; padding: 0 8px; font-size: 26px; display: flex; align-items: center; justify-content: center; }
+.cc-pop .cc-pop-c .cc-ch { overflow: visible; padding-bottom: .2em; }
+.cc-pop .cc-pop-b { font-family: -apple-system, sans-serif; font-size: 19px; }
+.cc-pop .danger { color: var(--danger, #d33); }
+.cc-none { text-align: center; color: var(--chart-soft); font-family: -apple-system, sans-serif; font-size: 15px; margin: 4px 0 8px; }

@@ -177,6 +177,10 @@ class Viewer {
     // songs open in page mode (the exact PDF). In another key: MuseScore's PDF of that key (engraved here
     // from the .mscz when the song has one), else live mode (Verovio)
     // (decided first: a song that will be drawn live anyway is not engraved for nothing)
+    // a chord chart, when the song has chord symbols; chosen once for a song, it opens that way again
+    // (a song with no chord symbols yet has a chart too: they can be written into it by hand)
+    this.chords = !!s.hasXml && !store.state.guest;
+    if (this.chords && this.meta.view === 'chords') return this.setMode('chords', { atEnd });
     const phone = isPhone(s);
     const why = phone ? '' : await this.liveReason();
     let exact = !this.semis || store.pdfKeys(s).includes(this.semis);
@@ -192,6 +196,8 @@ class Viewer {
 
   async setMode(mode, { atEnd = false, chosen = false } = {}) {
     const s = this.score;
+    if (chosen) store.updateMeta(this.scoreId, { view: mode === 'chords' ? 'chords' : null });
+    if (mode === 'chords' && !this.chords) mode = s.hasPdf ? 'page' : 'live';
     if (mode === 'page' && !s.hasPdf) { toast(t('לשיר הזה אין PDF – רק מצב חי')); mode = 'live'; }
     if (mode === 'page') {
       const why = await this.liveReason();
@@ -206,9 +212,13 @@ class Viewer {
     this.stage.replaceChildren();
     this.mode = mode;
     this.el.classList.toggle('mode-live', mode === 'live');
+    this.el.classList.toggle('mode-chart', mode === 'chords');
     if (mode === 'live') {
       const { LiveEngine } = await import('./live.js');
       this.engine = new LiveEngine(this);
+    } else if (mode === 'chords') {
+      const { ChartEngine } = await import('./chart.js');
+      this.engine = new ChartEngine(this);
     } else {
       this.engine = new PageEngine(this);
     }
@@ -376,11 +386,12 @@ class Viewer {
       // only what is used while playing; the rest is in "more"
       h('div', { class: 'vt-tools' },
         guest ? null : pdfOnly ? h('button', { class: 'vt-text pdf-only', onclick: () => this.pdfOnlySheet() }, t('PDF בלבד'))
-          : segmented([{ value: 'page', label: t('דף') }, { value: 'live', label: t('חי') }], this.mode, m => this.setMode(m, { chosen: true })),
+          : segmented([{ value: 'page', label: t('דף') }, { value: 'live', label: t('חי') }, ...(this.chords ? [{ value: 'chords', label: t('אקורדים') }] : [])], this.mode, m => this.setMode(m, { chosen: true })),
         guest ? (keyLabel ? h('span', { class: 'vt-text static' }, keyLabel) : null) : h('button', { class: 'vt-text', onclick: () => this.keySheet(), title: t('טון') },
           h('span', {}, keyLabel || t('טון')), this.semis ? h('small', {}, semisLabel(this.semis)) : null),
-        (guest ? parts.length > 1 : parts.length || this.mode === 'live') ? h('button', { class: 'vt-text vt-part', onclick: () => this.partSheet(), title: t('פרט') }, ...(this.partName || '').split(' + ').map(n => instIcon(n, { score: true })), h('span', { dir: 'auto' }, this.partName || t('פרטיטורה')), this.mode === 'live' && this.engine && this.engine.readKey && this.engine.readKey() ? h('small', { class: 'vt-readkey' }, t('ב-{key}', { key: readKeyLabel(this.engine.readKey()) })) : null) : null,
+        (guest ? parts.length > 1 : parts.length || this.mode === 'live' || this.mode === 'chords') ? h('button', { class: 'vt-text vt-part', onclick: () => this.partSheet(), title: t('פרט') }, ...(this.partName || '').split(' + ').map(n => instIcon(n, { score: true })), h('span', { dir: 'auto' }, this.partName || t('פרטיטורה')), this.mode !== 'page' && this.engine && this.engine.readKey && this.engine.readKey() ? h('small', { class: 'vt-readkey' }, t('ב-{key}', { key: readKeyLabel(this.engine.readKey()) })) : null) : null,
         this.mode === 'page' && !guest ? btn('pen', t('עיפרון'), () => this.startPencil(), 'ghost') : null,
+        this.mode === 'chords' && !guest ? btn('pen', t('כתיבת אקורדים'), () => this.engine && this.engine.startWrite && this.engine.startWrite(), 'ghost') : null,
         fullscreenButton(),
         this.mode === 'live' ? btn('play', t('ניגון'), () => this.engine.playSheet && this.engine.playSheet(), 'ghost') : null,
         // a running metronome stays in reach so it can be stopped
@@ -486,6 +497,8 @@ class Viewer {
   }
   async applySemis(i) {
     const s = this.score;
+    // a chord chart is in any key at once
+    if (this.mode === 'chords') { this.semis = i; return this.setMode('chords'); }
     let exact = s.hasPdf && (i === 0 || store.pdfKeys(s).includes(i));
     if (!exact && canEngrave(s)) exact = await this.engrave(i);
     if (!exact && !s.hasXml) return toast(t('הטון הזה עוד לא יוצא מ-MuseScore, ואין MusicXML למצב חי'));
@@ -499,7 +512,7 @@ class Viewer {
   }
   partSheet() {
     const s = this.score;
-    const parts = this.mode === 'live' ? (this.engine.partList ? this.engine.partList() : []) : s.version.parts.map(p => p.name);
+    const parts = this.mode !== 'page' ? (this.engine.partList ? this.engine.partList() : []) : s.version.parts.map(p => p.name);
     const cur = this.partName;
     const list = h('div', { class: 'list' },
       h('button', { class: 'li' + (!cur ? ' on' : ''), onclick: () => pick('') }, withInst('', t('פרטיטורה מלאה'), { score: true })),

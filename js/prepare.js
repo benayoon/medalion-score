@@ -50,6 +50,8 @@ export async function liveReason(s, part) {
 
 export async function plan(s, part, semis) {
   if (!s) return { kind: 'none', why: t('השיר חסר באייפד') };
+  // shown as a chord chart: ready, nothing to draw (not for a guest, who gets PDFs)
+  if (s.hasXml && !store.state.guest && store.metaFor(s.id).view === 'chords') return { kind: 'pdf' };
   if (isPhone(s)) return { kind: 'live', why: t('בטלפון השירים מוצגים במצב חי') };
   if (!s.hasPdf) return s.hasXml ? { kind: 'live', why: t('לשיר אין PDF') } : { kind: 'none', why: t('לשיר אין תווים') };
   if (part && part.includes(' + ')) return { kind: 'live', why: t('צירוף של כמה פרטים מוצג במצב חי') };
