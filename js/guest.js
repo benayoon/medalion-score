@@ -41,15 +41,26 @@ function choose(he, words) {
   connect();
 }
 
+// the leader may not be sharing yet (a link sent ahead) or may be gone for a while: the phone keeps trying by
+// itself, and what it already has stays open to play from
 async function connect() {
-  const x = g(); if (!x) return;
-  x.status = 'connecting'; home();
+  const x = g(); if (!x || x.busy) return;
+  x.busy = true;
+  if (x.status !== 'on') x.status = 'connecting';
+  home();
   let ok = false;
   try { ok = await joinByRelay(x.token); } catch (e) { console.warn(e); }
-  if (g() !== x) return;
-  x.status = ok ? 'on' : 'failed';
+  x.busy = false;
+  if (g() !== x || x.status === 'ended' || x.instrument == null) return;
+  x.status = ok ? 'on' : 'waiting';
   home();
 }
+setInterval(() => {
+  const x = g();
+  if (!x || x.busy || x.status === 'ended' || x.status === 'pick' || x.instrument == null) return;
+  if (band.leader || band.retrying || document.visibilityState === 'hidden') return;
+  connect();
+}, 8000);
 
 // back from the music: the guest moves alone until "follow" again
 export function closed() {
@@ -86,7 +97,7 @@ async function openAt(i, follow) {
   const sl = setlistNow();
   if (follow) {
     setFollow(true);                         // the leader's state opens the song (band.js)
-    if (band.last && band.last.song) return;
+    if (band.leader && band.last && band.last.song) return;
   } else if (band.follow) setFollow(false);
   if (sl) await openViewer({ setlistId: sl.id, index: i, perform: true, onClose: closeTo() });
 }
@@ -94,7 +105,8 @@ async function openAt(i, follow) {
 // the leader's setlist as it is on this phone
 function setlistNow() {
   const st = band.last && band.last.setlist;
-  return st ? store.state.setlists.find(l => l.id === 'band:' + st.id) : null;
+  const x = g();
+  return (st && store.state.setlists.find(l => l.id === 'band:' + st.id)) || (x && store.state.setlists.find(l => l.guest === x.topic)) || null;
 }
 
 // ---------------------------------------------------------------- the screen
@@ -109,9 +121,9 @@ export function home() {
   let body;
   if (x.status === 'ended') body = endedView();
   else if (x.status === 'pick' || x.instrument == null) body = pickView();
-  else if (x.status === 'connecting') body = h('div', { class: 'guest-card center' }, h('div', { class: 'spinner' }), h('p', {}, t('מתחבר למנהל ההופעה…')));
-  else if (x.status === 'failed') body = failedView();
-  else body = showView();
+  else if (band.leader || setlistNow()) body = showView();
+  else body = waitView(x.status === 'connecting' && !x.tried);
+  if (x.status === 'waiting') x.tried = true;
   // the leader's state comes every 2 s: the screen is redrawn only when what it shows changed, so a finger
   // on a button is never lost under a new copy of it
   const sig = head.outerHTML + body.outerHTML;
@@ -132,13 +144,14 @@ function pickView() {
       h('button', { class: 'guest-pick', onclick: () => choose('', '') }, h('span', { class: 'ic', html: drawingOf('score') }), h('span', {}, t('פרטיטורה מלאה')))));
 }
 
-function failedView() {
-  return h('div', { class: 'guest-card center' },
-    h('h2', {}, t('לא הצלחתי להתחבר')),
-    h('p', {}, t('המנהל צריך להיות עם מסך השיתוף פתוח. הכי בטוח שהטלפון יהיה על אותה רשת Wi-Fi כמו האייפד של המנהל.')),
-    h('div', { class: 'row center' },
-      h('button', { class: 'btn labeled primary big', onclick: () => connect() }, icon('sync'), t('ניסיון נוסף')),
-      h('button', { class: 'btn labeled', onclick: () => changeInstrument() }, t('החלפת כלי'))));
+// nothing here yet: connecting, or waiting for the leader to share (it connects by itself)
+function waitView(first) {
+  return h('div', { class: 'guest-card center' }, h('div', { class: 'spinner' }),
+    first ? h('p', {}, t('מתחבר למנהל ההופעה…')) : [
+      h('h2', {}, t('מחכה למנהל ההופעה')),
+      h('p', {}, t('התווים ייטענו לבד ברגע שהמנהל יפתח את השיתוף. אפשר להשאיר את הדף פתוח.')),
+      h('p', { class: 'hint' }, t('הכי בטוח שהטלפון יהיה על אותה רשת Wi-Fi כמו האייפד של המנהל.')),
+      h('button', { class: 'btn labeled', onclick: () => changeInstrument() }, t('החלפת כלי'))]);
 }
 
 function endedView() {
@@ -154,16 +167,11 @@ function showView() {
   const leader = band.leaderInfo ? band.leaderInfo.name : '';
   const connected = !!band.leader;
   const coming = waiting();
-  const lead = !st || st.lead !== false;
+  const lead = connected && (!st || st.lead !== false);
   const status = h('div', { class: 'guest-status' },
     h('span', { class: 'dot ' + (connected ? 'ok' : 'bad') }),
-    connected ? h('span', {}, t('מחובר ל:'), ' ', h('b', { dir: 'auto' }, leader || t('מנהל ההופעה'))) : h('span', {}, band.retrying ? t('החיבור נותק. מתחבר שוב…') : t('החיבור נותק')),
+    connected ? h('span', {}, t('מחובר ל:'), ' ', h('b', { dir: 'auto' }, leader || t('מנהל ההופעה'))) : h('span', {}, t('לא מחובר למנהל · מנסה שוב לבד')),
     h('button', { class: 'chip guest-inst', onclick: () => changeInstrument(), title: t('החלפת כלי') }, instIcon(x.instrument, { score: true }), h('span', {}, x.instrument ? t(x.instrument) : t('פרטיטורה מלאה'))));
-  if (!connected && !band.retrying) {
-    return h('div', { class: 'guest-card' }, status, h('div', { class: 'row' },
-      h('button', { class: 'btn labeled primary big', onclick: () => connect() }, icon('sync'), t('התחברות מחדש')),
-      h('button', { class: 'btn labeled', onclick: () => leave() }, t('יציאה'))));
-  }
   if (!sl && !(st && st.song)) {
     return h('div', { class: 'guest-card' }, status, h('div', { class: 'center' }, h('div', { class: 'spinner' }), h('p', {}, t('מחכה שהמנהל יפתח את ההופעה…'))),
       h('button', { class: 'btn labeled guest-leave', onclick: () => leave() }, t('יציאה')));
@@ -185,18 +193,18 @@ function showView() {
     const here = st && st.index === i;
     return h('button', { class: 'guest-song' + (s ? '' : ' wait') + (here ? ' here' : ''), disabled: !s, onclick: () => openAt(i, false) },
       h('span', { class: 'n' }, String(i + 1)),
-      h('span', { class: 'tt', dir: 'auto' }, s ? s.title : (st.setlist.items[i] || {}).title || '…'),
+      h('span', { class: 'tt', dir: 'auto' }, s ? s.title : ((st && st.setlist && st.setlist.items[i]) || {}).title || '…'),
       h('span', { class: 'st' }, s ? (here ? t('עכשיו') : '✓') : t('נטען…')));
   });
   return h('div', { class: 'guest-card' }, status,
-    sl ? h('h2', { dir: 'auto' }, st.setlist.name) : null,
+    sl ? h('h2', { dir: 'auto' }, st && st.setlist ? st.setlist.name : sl.name.replace(t(' · לידר'), '')) : null,
     total ? h('div', { class: 'guest-progress' + (ready === total ? ' done' : '') },
       h('div', { class: 'bar' }, h('i', { style: { width: pct + '%' } })),
       h('span', {}, ready === total ? t('כל התווים מוכנים ({n} שירים)', { n: total }) : t('טוען תווים: {ok} מתוך {n}', { ok: ready, n: total }))) : null,
     partPick,
     h('button', { class: 'btn labeled primary big guest-go', disabled: !!(total && !ready), onclick: () => (lead ? openAt(0, true) : openAt(st && st.index != null ? st.index : 0, false)) },
       icon('perform'), lead ? t('פתיחת התווים – עוקב אחרי המנהל') : t('פתיחת התווים')),
-    !lead ? h('p', { class: 'hint' }, t('המנהל הגדיר שכל נגן מדפדף לבד.')) : coming ? h('p', { class: 'hint' }, t('אפשר להתחיל: שירים שעוד לא הגיעו ייטענו ברקע.')) : null,
+    !connected ? h('p', { class: 'hint' }, t('התווים שכבר הגיעו פתוחים לנגינה גם בלי חיבור. כשהחיבור יחזור, המעקב יחזור איתו.')) : !lead ? h('p', { class: 'hint' }, t('המנהל הגדיר שכל נגן מדפדף לבד.')) : coming ? h('p', { class: 'hint' }, t('אפשר להתחיל: שירים שעוד לא הגיעו ייטענו ברקע.')) : null,
     h('div', { class: 'guest-list' }, ...rows),
     h('p', { class: 'hint center' }, t('הכי נוח להחזיק את הטלפון לאורך. באייפד: כל עמוד במלואו.')),
     h('button', { class: 'btn labeled guest-leave', onclick: () => leave() }, t('יציאה מההופעה')));

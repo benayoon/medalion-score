@@ -250,6 +250,7 @@ class Viewer {
           setLeadOpt('lead', on);
           toast(on ? t('הנגנים עוקבים אחריך') : t('המעקב כבוי: כל נגן עובר בשירים לבד'), 2500);
         } else if (band.role === 'member') {
+          if (!band.leader) return toast(t('אין חיבור ללידר כרגע. מנסה להתחבר שוב לבד, ובינתיים מדפדפים לבד'), 3000);
           if (band.last && band.last.lead === false) return toast(t('הלידר כיבה את המעקב: כל נגן עובר לבד'), 2500);
           const on = !band.follow;
           setFollow(on);
@@ -267,7 +268,8 @@ class Viewer {
     else if (band.role === 'member') {
       const leaderOff = band.last && band.last.lead === false;
       on = !leaderOff && band.follow;
-      label = leaderOff ? t('כל אחד לבד') : on ? t('עוקב אחרי הלידר') : t('לא עוקב');
+      label = !band.leader ? t('לא מחובר') : leaderOff ? t('כל אחד לבד') : on ? t('עוקב אחרי הלידר') : t('לא עוקב');
+      if (!band.leader) on = false;
     }
     b.hidden = !band.role;
     b.classList.toggle('on', on);

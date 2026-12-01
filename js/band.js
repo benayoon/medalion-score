@@ -66,9 +66,15 @@ export async function newInvite() {
 }
 
 // ---------------------------------------------------------------- joining through the relay (leader)
+// a setlist keeps its meeting place: the same link and QR every time it is shared (print it, send it ahead)
 async function openRelay() {
-  if (band.relay) return band.relay;
-  const r = await newRelay();
+  const l = band.showList ? store.state.setlists.find(x => x.id === band.showList) : null;
+  const list = l ? l.id : null;
+  if (band.relay && band.relay.list === list) return band.relay;
+  if (band.relay) closeRelay();
+  let r = l && l.share ? await fromToken(l.share) : null;
+  if (!r) { r = await newRelay(); if (l) { l.share = token(r); store.save('setlists'); } }
+  r.list = list;
   r.pending = new Map();
   r.sub = listen(r.topic, r.key, msg => onRelay(r, msg).catch(e => console.warn('relay', e)));
   band.relay = r;
@@ -627,8 +633,11 @@ export async function openBand() {
               h('p', { class: 'code-cap' }, t('הנגנים סורקים במצלמה של הטלפון, בוחרים כלי, והתווים שלהם נטענים')),
               qr,
               h('div', { class: 'row center' }, h('button', { class: 'btn labeled primary', onclick: () => bigQr(url) }, icon('fullscreen'), t('QR גדול')), copy, share),
+              r.list ? h('p', { class: 'hint' }, t('הקישור קבוע לסטליסט הזה: אפשר להדפיס אותו או לשלוח מראש. מי שפותח אותו מחכה, ומתחבר לבד כשהשיתוף פתוח כאן.')) : null,
               h('p', { class: 'hint' }, t('עובד הכי טוב כשכולם על אותה רשת Wi-Fi. מי שהחיבור שלו נופל מתחבר שוב לבד.')),
-              h('button', { class: 'btn labeled small', onclick: () => offlineBox() }, t('אין אינטרנט? קוד ישיר')));
+              h('div', { class: 'row center' },
+                h('button', { class: 'btn labeled small', onclick: () => offlineBox() }, t('אין אינטרנט? קוד ישיר')),
+                r.list ? h('button', { class: 'btn labeled small', onclick: () => newLink(r.list) }, t('קישור חדש')) : null));
             return;
           }
           offlineBox(codeView);
@@ -657,6 +666,13 @@ export async function openBand() {
     document.body.append(ov);
   };
   const freshBox = () => { box = null; };
+  // the old link stops working (it was sent to the wrong people, or the band changed)
+  const newLink = async id => {
+    if (!await confirmBox(t('ליצור קישור חדש? הקישור וה-QR הישנים יפסיקו לעבוד.'), t('קישור חדש'), true)) return;
+    const l = store.state.setlists.find(x => x.id === id);
+    if (l) { delete l.share; store.save('setlists'); }
+    closeRelay(); freshBox(); render();
+  };
   const scanAnswer = async peer => {
     const { scanner } = await import('./qr.js');
     scan = scanner(async text => {
