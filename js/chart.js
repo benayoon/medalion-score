@@ -241,28 +241,15 @@ export class ChartEngine {
     this.chart = await chartOf(this.v.score);
     this.wrap = h('div', { class: 'chart', dir: 'ltr' });
     this.v.stage.replaceChildren(this.wrap);
-    this.bindHold();
   }
-  destroy() { if (this.writer) this.writer.stop(); if (this.pad) this.pad.close(); }
+  destroy() { if (this.writer) this.writer.stop(); if (this.v.pad) this.v.pad.close(); }
 
-  // a long press on a bar opens it big, to write its notes by hand (barpad.js). Not while chords are written
-  // or the layout is edited (there a touch is ink or a menu), not for a guest
-  bindHold() {
-    let timer = 0, sx = 0, sy = 0;
-    const off = () => { clearTimeout(timer); timer = 0; };
-    this.wrap.addEventListener('pointerdown', e => {
-      off();
-      if (this.writer || this.pad || store.state.guest || !e.isPrimary) return;
-      const bar = e.target.closest && e.target.closest('.cc-bar[data-m]');
-      if (!bar) return;
-      sx = e.clientX; sy = e.clientY; const mi = +bar.dataset.m;
-      // (longer than the viewer's tap, so letting go afterwards turns no page)
-      timer = setTimeout(async () => { timer = 0; if (this.writer || this.pad) return; this.pad = true; const { openBarPad } = await import('./barpad.js'); this.pad = openBarPad(this, mi); }, 550);
-    });
-    this.wrap.addEventListener('pointermove', e => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) off(); });
-    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) this.wrap.addEventListener(ev, off);
-    this.wrap.addEventListener('contextmenu', e => e.preventDefault());
+  // the bar under a point of the screen, and the bars picked by a long press (bargest.js)
+  barAt(x, y) {
+    for (const el of document.elementsFromPoint(x, y)) { const b = el.closest && el.closest('.cc-bar[data-m]'); if (b) return { m: +b.dataset.m }; }
+    return null;
   }
+  markSel(r) { this.sel = r; for (const b of this.wrap.querySelectorAll('.cc-bar[data-m]')) b.classList.toggle('sel', !!r && +b.dataset.m >= r[0] && +b.dataset.m <= r[1]); }
 
   // writing chords by hand (chartedit.js)
   async startWrite() {
@@ -400,6 +387,7 @@ export class ChartEngine {
     }
     const none = !this.chart.nChords && !(this.edits && this.edits.size);
     this.wrap.replaceChildren(...[head, none ? h('p', { class: 'cc-none' }, t('אין עדיין אקורדים בשיר. ✎ "כתיבת אקורדים" למעלה: כותבים ביד בתוך התיבות.')) : null, grid].filter(Boolean));
+    if (this.sel) this.markSel(this.sel);
     // chords too long for their place: smaller, until they fit
     for (const el of grid.querySelectorAll('.cc-ch')) {
       const over = el.scrollWidth / Math.max(1, el.clientWidth);

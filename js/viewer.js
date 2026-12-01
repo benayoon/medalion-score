@@ -42,6 +42,8 @@ export async function openViewer(opts) {
 // a part for two hands, by its name (where the staves aren't known: the PDF page)
 const KEYS_RE = /piano|keys|keyboard|rhodes|wurli|organ|synth|clav|harp|קלידים|פסנתר|אורגן|רודס/i;
 
+import { BarGestures } from './bargest.js';
+
 class Viewer {
   constructor({ scoreId, setlistId = null, index = 0, perform = false, onClose }) {
     this.setlist = setlistId ? store.state.setlists.find(s => s.id === setlistId) : null;
@@ -327,11 +329,20 @@ class Viewer {
 
   bindStage() {
     let sx = 0, sy = 0, st = 0, multi = false;
+    // bars: a long press picks them, a double tap opens one to write in (bargest.js)
+    this.gest = new BarGestures(this);
+    this.stage.addEventListener('pointermove', e => this.gest.move(e));
+    this.stage.addEventListener('pointercancel', () => this.gest.cancel());
+    // (once bars are being picked, the finger no longer scrolls the page under it)
+    this.stage.addEventListener('touchmove', e => { if (this.gest.fired) e.preventDefault(); }, { passive: false });
+    this.stage.addEventListener('contextmenu', e => { if (this.mode !== 'page') e.preventDefault(); });
     this.stage.addEventListener('pointerdown', e => {
       if (e.target.closest('.annot.editing') && !(store.state.settings.pencilOnly && e.pointerType === 'touch')) return;
       sx = e.clientX; sy = e.clientY; st = Date.now(); multi = !e.isPrimary;
+      this.gest.down(e);
     });
     this.stage.addEventListener('pointerup', e => {
+      if (this.gest.up()) return;
       if (!e.isPrimary || multi) return;
       if (e.target.closest('.annot.editing') && !(store.state.settings.pencilOnly && e.pointerType === 'touch')) return;
       if (e.target.closest('button, a, input, select')) return;
@@ -350,10 +361,15 @@ class Viewer {
       const r = this.stage.getBoundingClientRect();
       const x = (e.clientX - r.left) / r.width;
       const zone = x > 0.7 ? 'right' : x < 0.3 ? 'left' : 'mid';
-      if (zone === 'mid') { if (!this.locked) this.toggleChrome(); return; }
-      if (scrollMode) return;
-      const forward = zone === store.state.settings.nextSide;
-      if (forward) this.next(); else this.prev();
+      const act = () => {
+        if (zone === 'mid') { if (!this.locked) this.toggleChrome(); return; }
+        if (scrollMode) return;
+        const forward = zone === store.state.settings.nextSide;
+        if (forward) this.next(); else this.prev();
+      };
+      // on a bar the tap waits a moment: a second tap opens the bar instead
+      if (this.gest.tap(e, act)) return;
+      act();
     });
   }
 
@@ -528,11 +544,32 @@ class Viewer {
       h('button', { class: 'li' + (!cur ? ' on' : ''), onclick: () => pick('') }, withInst('', t('פרטיטורה מלאה'), { score: true })),
       ...parts.flatMap(n => [
         h('button', { class: 'li' + (n === cur && !tre ? ' on' : ''), dir: 'auto', onclick: () => pick(n) }, withInst(n)),
-        two.has(n) ? h('button', { class: 'li sub' + (n === cur && tre ? ' on' : ''), dir: 'auto', onclick: () => pick(n, true) }, withInst(n, t('{name}: מפתח סול בלבד', { name: n }))) : null]));
+        two.has(n) ? h('button', { class: 'li sub' + (n === cur && tre ? ' on' : ''), dir: 'auto', onclick: () => pick(n, true) }, withInst(n, t('{name}: מפתח סול בלבד', { name: n }))) : null,
+        two.has(n) ? h('button', { class: 'li sub danger', dir: 'auto', onclick: () => { sh.close(); this.dropBass(n); } }, h('span', {}, t('מחיקת שורת מפתח פה מהקובץ…'))) : null]));
     const extra = this.mode === 'live' && this.engine.comboPicker ? this.engine.comboPicker(() => sh.close()) : null;
     const sh = sheet(t('פרט'), h('div', {}, list, extra,
       h('p', { class: 'hint' }, t('פרט ברירת המחדל נבחר לפי הכלי שלך בהגדרות.'))));
     const pick = (n, treble = false) => { sh.close(); this.partName = n; if (treble) this.treble = true; this.setMode(treble ? 'live' : this.mode); };
+  }
+  // the lower staff of a keyboard part out of the song's file for good (a new version; the one before stays)
+  async dropBass(name) {
+    const s = this.score; const mode = this.mode;
+    if (!await confirmBox(t('למחוק את שורת מפתח פה של "{name}" מקובץ השיר? כל התווים שבה יימחקו, בפרטיטורה ובתפקיד. הגרסה הקודמת נשארת בהיסטוריית הגרסאות.', { name }), t('מחיקה'), true)) return;
+    toast(t('שומר…'), 60000);
+    try {
+      const { dropLowerStaves, xmlToEditable } = await import('./live.js');
+      let bytes;
+      if (s.version.mscz) bytes = new Uint8Array(await store.blobBuffer(s.version.mscz.key));
+      else if (mode === 'live' && this.engine && this.engine.editableMscz) bytes = await this.engine.editableMscz();
+      else bytes = await xmlToEditable(await store.loadXml(s), { title: s.title, composer: s.composer });
+      const r = await dropLowerStaves(bytes, name);
+      const { saveEdited } = await import('./importer.js');
+      const res = await saveEdited(this.scoreId, r.bytes, []);
+      this.partName = this.partName;   // (the part stays; "treble only" is no longer needed)
+      toast(res.status === 'same' ? t('אין שינוי בקובץ') : r.chords ? t('נשמר: גרסה {v}. {n} אקורדים שהיו כתובים על השורה נמחקו איתה', { v: this.score.version.v, n: r.chords }) : t('נשמר: גרסה {v}', { v: this.score.version.v }), 5000);
+      await this.loadSong({});
+      if (this.mode !== mode && mode !== 'page') await this.setMode(mode);
+    } catch (err) { console.error(err); toast(t('השמירה נכשלה: {msg}', { msg: err.message || err }), 7000); }
   }
   metroSheet() {
     const bpm = h('input', { type: 'number', class: 'input', value: this.metro.bpm, min: 20, max: 320, inputmode: 'numeric' });

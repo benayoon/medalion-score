@@ -1,4 +1,4 @@
-// One bar, big, written by hand (as in StaffPad): a long press on a bar of the chord chart opens it on a large
+// One bar, big, written by hand (as in StaffPad): a double tap on a bar (chord chart or Live) opens it on a large
 // staff; notes written with the pencil turn into engraved notes after a short pause. One bar at a time, one
 // voice, the top staff of the part shown. Nothing is engraved by MuseScore while writing (that is what keeps
 // it quick): the pad draws its own plain notes, and the song file is written once, on Done.
@@ -145,10 +145,11 @@ export function readNotes(strokes, sp, y0) {
 }
 
 // ---------------------------------------------------------------- the pad
-export function openBarPad(engine, mi) { const p = new BarPad(engine, mi); p.open(); return p; }
+// hit: { m, staff? (in Live: the place of the staff tapped among the staves of its line), nStaves? }
+export function openBarPad(v, hit) { const p = new BarPad(v, hit); p.open(); return p; }
 
 class BarPad {
-  constructor(e, mi) { this.e = e; this.v = e.v; this.mi = mi; this.items = []; this.undo = []; this.strokes = []; this.cur = null; this.timer = 0; this.ready = false; this.dirty = false; }
+  constructor(v, hit) { this.v = v; this.e = v.engine; this.hit0 = hit; this.mi = hit.m; this.mode = v.mode; this.items = []; this.undo = []; this.strokes = []; this.cur = null; this.timer = 0; this.ready = false; this.dirty = false; }
   get penOnly() { try { return localStorage.getItem('inkPenOnly') === '1'; } catch { return false; } }
 
   open() {
@@ -175,7 +176,7 @@ class BarPad {
     this.size();
     this.load().catch(err => { console.error(err); toast(t('התיבה לא נפתחה: {msg}', { msg: err.message || err }), 6000); this.close(); });
   }
-  close() { clearTimeout(this.timer); if (this.ro) this.ro.disconnect(); this.el.remove(); this.e.pad = null; }
+  close() { clearTimeout(this.timer); if (this.ro) this.ro.disconnect(); this.el.remove(); this.v.pad = null; }
   async cancel() { if (this.dirty && !await confirmBox(t('לצאת בלי לשמור את מה שנכתב בתיבה?'), t('יציאה בלי שמירה'), true)) return; this.close(); }
 
   // the song's MuseScore file (made from its MusicXML when it has none), the staff, the bar as it is now
@@ -187,13 +188,30 @@ class BarPad {
     if (ver.mscz) bytes = new Uint8Array(await store.blobBuffer(ver.mscz.key));
     else { const { xmlToEditable } = await import('./live.js'); bytes = await xmlToEditable(await store.loadXml(s), { title: s.title, composer: s.composer }); }
     const d = this.d = await MsDoc.open(bytes); this.hit = hit; this.tpcAlter = tpcAlter;
-    // the part shown (one part picked), else the part the chords are on: its top staff
-    const c = this.e.chart; const pn = this.v.partName;
+    const pn = this.v.partName;
     const nk = x => (x || '').normalize('NFC').replace(/♭/g, 'b').replace(/♯/g, '#').replace(/\s+/g, '').toLowerCase();
-    let idx = pn && !pn.includes(' + ') ? c.parts.findIndex(p => nk(p.name) === nk(pn)) : -1;
-    if (idx < 0) idx = Math.max(0, c.parts.findIndex(p => p.id === c.src));
-    const pEl = d.main.parts[idx] || d.main.parts[0];
-    this.staff = d.main.ids.get(pEl.querySelector(':scope > Staff'));
+    const c = this.e.chart;
+    if (c) {
+      // the chart: the part shown (one part picked), else the part the chords are on: its top staff
+      let idx = pn && !pn.includes(' + ') ? c.parts.findIndex(p => nk(p.name) === nk(pn)) : -1;
+      if (idx < 0) idx = Math.max(0, c.parts.findIndex(p => p.id === c.src));
+      const pEl = d.main.parts[idx] || d.main.parts[0];
+      this.staff = d.main.ids.get(pEl.querySelector(':scope > Staff'));
+    } else {
+      // Live: the staff that was tapped, among the staves on screen (the parts shown; top staves only when
+      // the keyboard is shown with its treble staff alone)
+      const names = pn ? pn.split(' + ').map(nk) : null;
+      let shown = [];
+      for (const p of d.main.parts) {
+        const name = nk((p.querySelector(':scope > trackName') || {}).textContent || '');
+        if (names && !names.includes(name)) continue;
+        const ids = [...p.children].filter(x => x.tagName === 'Staff').map(x => d.main.ids.get(x));
+        shown.push(...(this.v.treble ? ids.slice(0, 1) : ids));
+      }
+      if (!shown.length) shown = d.staves().map(x => x.id);
+      // (staves hidden on that line because they are empty: fewer on screen than in the file, the top one is taken)
+      this.staff = shown.length === this.hit0.nStaves ? shown[this.hit0.staff] || shown[0] : shown[0];
+    }
     const info = d.staves().find(x => x.id === this.staff) || {};
     if (info.drums) throw new Error(t('כתיבה ביד עוד לא עובדת בתופים'));
     const ev = d.events(this.staff, this.mi, 0);
@@ -216,7 +234,8 @@ class BarPad {
     while (this.orig.length && this.orig.at(-1).rest) this.orig.pop();
     this.items = this.orig.map(x => ({ ...x, heads: x.heads.map(q => ({ ...q })) }));
     this.ready = true;
-    this.note.textContent = (info.label || '') + (this.locked ? ' · ' + t('בתיבה יש שלשות, קול שני או סלאשים: כאן אפשר רק לראות אותה') : '');
+    const other = this.mode === 'live' && (this.v.semis || (this.e.readKey && this.e.readKey()));
+    this.note.textContent = (info.label || '') + (other ? ' · ' + t('כאן בטון הכתוב בקובץ') : '') + (this.locked ? ' · ' + t('בתיבה יש שלשות, קול שני או סלאשים: כאן אפשר רק לראות אותה') : '');
     if (this.locked) this.doneB.disabled = true;
     this.draw();
   }
@@ -373,9 +392,11 @@ class BarPad {
       const { saveEdited } = await import('./importer.js');
       const res = await saveEdited(this.v.scoreId, d.save(), d.ops ? d.ops.slice() : []);
       toast(res.status === 'same' ? t('אין שינוי בקובץ') : t('נשמר: גרסה {v}', { v: this.v.score.version.v }));
+      const mode = this.mode; const v = this.v;
       this.close();
-      store.updateMeta(this.v.scoreId, { view: 'chords' });   // back to the chart the bar was opened from
-      await this.v.loadSong({});
+      if (mode === 'chords') store.updateMeta(v.scoreId, { view: 'chords' });   // back to the view the bar was opened from
+      await v.loadSong({});
+      if (v.mode !== mode) await v.setMode(mode);
     } catch (err) {
       console.error(err); this.busy = false; this.doneB.disabled = false; this.note.textContent = '';
       toast(t('השמירה נכשלה: {msg}', { msg: err.message || err }), 6000);

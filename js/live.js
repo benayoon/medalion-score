@@ -13,6 +13,7 @@ import { transposeMscx } from './mstranspose.js';
 import { concertInfo, readShift, myReadKey } from './concert.js';
 import { xmlToMsFiles, drawMscz, partFiles, fixFonts, fontsOnHand, withScore, patchMscz } from './engrave.js';
 import { withInst } from './instruments.js';
+import { pageStaves, systemStaves } from './staffhit.js';
 
 let tkP = null;
 function toolkit() {
@@ -375,6 +376,38 @@ export class LiveEngine {
     const r = svg.getBoundingClientRect(); const k = r.width / (this.crop.x1 - this.crop.x0);
     return { top: r.top + (b.y - this.crop.y0) * k, bottom: r.top + (b.y + b.h - this.crop.y0) * k };
   }
+  // the bar under a point of the screen: { m, page, staff (its place among the staves of the line) }
+  barAt(x, y) {
+    for (let page = 0; page < this.pages.length; page++) {
+      const svg = this.pages[page] && this.pages[page].querySelector(':scope > svg');
+      if (!svg || !this.crop) continue;
+      const r = svg.getBoundingClientRect();
+      if (!r.width || x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+      const k = r.width / (this.crop.x1 - this.crop.x0);
+      const px = this.crop.x0 + (x - r.left) / k, py = this.crop.y0 + (y - r.top) / k;
+      const b = this.boxes.find(q => q.page === page && px >= q.x && px <= q.x + q.w && py >= q.y - q.h * 0.15 && py <= q.y + q.h * 1.15);
+      if (!b) continue;
+      const lines = systemStaves(pageStaves(svg), b).sort((p, q) => p.top - q.top);
+      let staff = 0, bd = Infinity;
+      lines.forEach((s, i) => { const d = Math.abs((s.top + s.bottom) / 2 - py); if (d < bd) { bd = d; staff = i; } });
+      return { m: b.m, page, staff, nStaves: lines.length };
+    }
+    return null;
+  }
+  // the bars picked by a long press: a tint over them
+  markSel(r) {
+    this.sel = r;
+    for (const x of $$('.bar-sel', this.wrap || document)) x.parentNode.removeChild(x);
+    if (!r) return;
+    for (const b of this.boxes) {
+      if (b.m < r[0] || b.m > r[1]) continue;
+      const svg = this.pages[b.page] && this.pages[b.page].querySelector(':scope > svg'); if (!svg) continue;
+      const el = document.createElementNS(SVGNS, 'rect');
+      el.setAttribute('class', 'bar-sel');
+      el.setAttribute('x', b.x); el.setAttribute('y', b.y - b.h * 0.12); el.setAttribute('width', b.w); el.setAttribute('height', b.h * 1.24);
+      svg.append(el);
+    }
+  }
   goToMeasureId(m) {
     const b = this.boxes.find(x => x.m === m);
     if (!b) return;
@@ -548,31 +581,56 @@ function setKeys(t, keys) {
 // A part for two hands with only its first staff (the right hand): the other staves leave the file, with the
 // brace, the bar lines drawn through both and the notes sent across; the staves after them are numbered again.
 // (.mscx text → .mscx text; a file without such a part comes back as it is)
-export function trebleOnly(text) {
+// only: the one part to do it to (its name, as nameKey has it; null: every part of two staves or more);
+// info: { chords } counts the chord symbols that leave with the staves
+export function trebleOnly(text, only = null, info = null) {
   const d = new DOMParser().parseFromString(text, 'application/xml');
   const score = d.querySelector('museScore > Score');
   if (!score || d.querySelector('parsererror')) return text;
   const kids = (el, tag) => [...el.children].filter(c => c.tagName === tag);
-  const drop = new Set();
+  // the staves of the parts and the staves of music stand in the same order (newer files give the parts' staves
+  // no number at all): the k-th staff of the parts is the k-th <Staff> of music
+  const bodies = kids(score, 'Staff');
+  const defs = kids(score, 'Part').flatMap(part => kids(part, 'Staff').map((el, k) => ({ el, part, k })));
+  if (defs.length !== bodies.length) return text;
+  const gone = new Set();
   for (const part of kids(score, 'Part')) {
     const st = kids(part, 'Staff');
     if (st.length < 2) continue;
-    st.slice(1).forEach(x => { drop.add(x.getAttribute('id')); x.remove(); });
+    if (only != null && nameKey((kids(part, 'trackName')[0] || {}).textContent || '') !== only) continue;
+    defs.forEach((x, i) => { if (x.part === part && x.k > 0) gone.add(i); });
     for (const tag of ['bracket', 'barLineSpan']) kids(st[0], tag).forEach(x => x.remove());
-    // the instrument's clefs for the staves that left
-    part.querySelectorAll('Instrument clef[staff]').forEach(c => c.remove());
+    // the instrument's clefs for the staves that leave
+    part.querySelectorAll('Instrument clef[staff]').forEach(c => { if (c.getAttribute('staff') !== '1') c.remove(); });
   }
-  if (!drop.size) return text;
-  const map = new Map(); let n = 0;
-  for (const body of kids(score, 'Staff')) {
-    const id = body.getAttribute('id');
-    if (drop.has(id)) { body.remove(); continue; }
-    map.set(id, String(++n)); body.setAttribute('id', String(n));
-    // a chord written on this staff and drawn on the one that left
-    body.querySelectorAll('Chord > move, Rest > move').forEach(x => x.remove());
-  }
-  for (const part of kids(score, 'Part')) for (const st of kids(part, 'Staff')) { const k = map.get(st.getAttribute('id')); if (k) st.setAttribute('id', k); }
-  return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(d);
+  if (!gone.size) return text;
+  let n = 0;
+  defs.forEach((x, i) => {
+    const body = bodies[i];
+    if (gone.has(i)) { if (info) info.chords = (info.chords || 0) + body.querySelectorAll('Harmony').length; body.remove(); x.el.remove(); return; }
+    n++; body.setAttribute('id', String(n));
+    if (x.el.hasAttribute('id')) x.el.setAttribute('id', String(n));
+    // a chord written on this staff and drawn on one that left
+    body.querySelectorAll('Chord > move, Rest > move').forEach(q => q.remove());
+  });
+  // (some browsers write the declaration themselves: never twice)
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(d).replace(/^\s*<\?xml[^>]*\?>\s*/, '');
+}
+
+// The lower staves of a two-hand part out of the song's MuseScore file for good: in the score and in every
+// part stored in it. → { bytes, files (how many were changed), chords (chord symbols that were on those staves) }
+// Refused for an older file whose parts find their notes by a distance in staves (that distance would be wrong).
+export async function dropLowerStaves(bytes, partName) {
+  const want = nameKey(partName); const info = { chords: 0 }; let files = 0;
+  const out = await patchMscz(bytes, (text, name) => {
+    if (!/\.mscx$/i.test(name)) return text;
+    if (/<linked>\s*<location>\s*<staves>/.test(text)) throw new Error(t('בקובץ הזה (גרסה ישנה של MuseScore) אי אפשר למחוק חמשה בבטחה. אפשר להציג "מפתח סול בלבד" במקום.'));
+    const r = trebleOnly(text, want, info);
+    if (r !== text) files++;
+    return r;
+  });
+  if (!files) throw new Error(t('לא נמצאה שורה שנייה בפרט הזה'));
+  return { bytes: out, files, chords: info.chords };
 }
 
 function fixSlashes(t) {

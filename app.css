@@ -567,6 +567,7 @@ svg.medit .mbox.on { fill: rgba(31, 95, 209, .16); stroke: #1f5fd1; stroke-width
 .inst-pick .ic svg { width: 26px; height: 26px; }
 .inst-pick.on { background: var(--ink); border-color: var(--ink); color: #fff; }
 .li .ic.inst + b { margin-inline-start: 2px; }
+.li.sub.danger { color: var(--danger, #d33); }
 .li.sub { padding-inline-start: 34px; min-height: 44px; font-size: .94em; }
 
 /* ---------------------------------------------------------------- a phone (narrower than any iPad) */
@@ -780,6 +781,9 @@ body.in-viewer .guest { display: none; }
 .bp-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .bp-ink { touch-action: none; cursor: crosshair; }
 .bp-hint { flex: none; margin: 0; font-size: 12.5px; opacity: .65; text-align: center; line-height: 1.35; }
+.cc-bar.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.bar-sel { fill: var(--accent, #0a84ff); fill-opacity: .2; pointer-events: none; }
+.live-wrap, .live-page { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .cc-barmenu { display: flex; flex-direction: column; gap: 12px; }
 .cc-barmenu h4 { margin: 4px 0 0; font-size: 14px; opacity: .7; font-weight: 600; }
 .cc-barmenu .chips { display: flex; flex-wrap: wrap; gap: 8px; }
