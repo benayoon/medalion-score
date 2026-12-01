@@ -280,12 +280,21 @@ export class ChartEngine {
   }
   readKey() { return this.chart ? this.readShift() : 0; }
 
-  // the lines of four bars: a new line at each rehearsal mark
+  // the player's own layout of the chart (kept with the song; while it is edited, the editor's copy):
+  // per: bars in a line, brk: { measure: 1 a new line starts here | 0 no new line here }
+  get lay() { const l = this.layoutEdit || this.v.meta.chartLayout || {}; return { per: Math.max(2, Math.min(8, l.per || 4)), brk: l.brk || {} }; }
+  // the bars, with the section names being edited (not saved yet)
+  bars() { const mk = this.marks; return mk && mk.size ? this.chart.measures.map(m => (mk.has(m.i) ? { ...m, rehearsal: mk.get(m.i) } : m)) : this.chart.measures; }
+
+  // the lines: four bars (or as many as the player chose), a new line at each section name, and wherever
+  // the player put a line break or took one away (never more than eight bars in a line)
   buildRows() {
+    const { per, brk } = this.lay;
     const rows = []; let row = [];
-    for (const m of this.chart.measures) {
+    for (const m of this.bars()) {
       if (m.pickup && !m.chords.length && !m.rehearsal) continue;   // an upbeat with no chord takes no place
-      if (row.length && (row.length === 4 || m.rehearsal)) { rows.push(row); row = []; }
+      const b = brk[m.i];
+      if (row.length && (b === 1 || row.length >= 8 || (b !== 0 && (row.length >= per || m.rehearsal)))) { rows.push(row); row = []; }
       row.push(m);
     }
     if (row.length) rows.push(row);
@@ -299,7 +308,8 @@ export class ChartEngine {
     this.rows = this.buildRows();
     const W = this.wrap.clientWidth || this.v.stage.clientWidth;
     const H = this.wrap.clientHeight || this.v.stage.clientHeight;
-    const cellW = W / 4;
+    const cols = this.cols = this.lay.per;
+    const cellW = W / cols;
     const headH = this.headH = Math.round(Math.max(52, Math.min(96, cellW * 0.36)));
     // about six lines on a screen at the most (landscape too), as a lead sheet page
     let rowH = Math.max(60, Math.min(190, cellW * 0.62, (H - headH) / 6));
@@ -345,13 +355,15 @@ export class ChartEngine {
     // the chords that hold before this page (so a "%" at the top of a page means what it says)
     let held = null;
     const eff = m => (this.edits && this.edits.size ? { ...m, chords: this.chordsFor(m) } : m);
-    for (const ms of this.chart.measures) {
+    for (const ms of this.bars()) {
       if (ms.i >= (this.rows[a] || [{ i: 0 }])[0].i) break;
       held = sounding(eff(ms), held);
     }
     for (let r = a; r < b; r++) {
       const ms = this.rows[r];
       const row = h('div', { class: 'cc-row' });
+      const cols = Math.max(this.cols || 4, ms.length);
+      row.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
       ms.forEach((m0, k) => {
         const m = eff(m0);
         const el = this.bar(m, held);
@@ -360,7 +372,7 @@ export class ChartEngine {
         row.append(el);
         held = sounding(m, held);
       });
-      for (let k = ms.length; k < 4; k++) row.append(h('div', { class: 'cc-bar cc-pad' }));
+      for (let k = ms.length; k < cols; k++) row.append(h('div', { class: 'cc-bar cc-pad' }));
       grid.append(row);
     }
     const none = !this.chart.nChords && !(this.edits && this.edits.size);
@@ -431,7 +443,7 @@ export class ChartEngine {
   goEnd() { this.layout(); this.page = this.pages.length - 1; this.show(); }
   go(j) { this.page = this.pageOf(j.measureId); this.show(); }
   label() { return `${this.page + 1} / ${this.pages.length}`; }
-  jumps() { return this.chart ? this.chart.measures.filter(m => m.rehearsal).map(m => ({ label: m.rehearsal, measureId: m.i })) : []; }
+  jumps() { return this.chart ? this.bars().filter(m => m.rehearsal).map(m => ({ label: m.rehearsal, measureId: m.i })) : []; }
   currentPage() { return this.page; }
   // the band: by measure, so a leader on the chart and a musician on the PDF are at the same place
   position() {

@@ -765,6 +765,13 @@ body.in-viewer .guest { display: none; }
 .cc-dock .btn { color: #fff; }
 .cc-dock .btn.ghost { font-size: 22px; min-width: 40px; }
 .cc-dock .btn[disabled] { opacity: .35; }
+.cc-per { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; white-space: nowrap; }
+.cc-per .btn.ghost { min-width: 34px; }
+.cc-laying .cc-ink { cursor: pointer; }
+.cc-laying .cc-bar:not(.cc-pad) { outline: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -3px; }
+.cc-barmenu { display: flex; flex-direction: column; gap: 12px; }
+.cc-barmenu h4 { margin: 4px 0 0; font-size: 14px; opacity: .7; font-weight: 600; }
+.cc-barmenu .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .cc-dock .btn.cc-pen { font-size: 13px; padding: 0 10px; border-radius: 10px; white-space: nowrap; color: rgba(255,255,255,.85); border: 1px solid rgba(255,255,255,.3); background: transparent; }
 .cc-dock .btn.cc-pen.on { color: #fff; background: rgba(255,255,255,.18); border-color: transparent; }
 .cc-dock-hint { font-size: 13px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; padding: 0 4px; }

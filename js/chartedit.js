@@ -3,7 +3,7 @@
 // chord: change it, type it or remove it. "שמירה" writes every chord into the song's MuseScore file (a new
 // version; the one before stays in the history), so live mode and the PDFs have them too. What the player
 // accepts teaches the reader that player's handwriting.
-import { h, toast, confirmBox, promptBox } from './ui.js';
+import { h, toast, confirmBox, promptBox, sheet } from './ui.js';
 import * as store from './store.js';
 import { t } from './i18n.js';
 import { recognize, splitChords, setOwnSamples, sampleOf } from './ink.js';
@@ -51,6 +51,11 @@ export class ChartWriter {
   start() {
     setOwnSamples(loadSamples());
     this.e.edits = new Map();
+    // section names (measure → text, '' removes one) and the layout, edited here and kept on Save
+    this.e.marks = new Map();
+    const l = this.v.meta.chartLayout || {};
+    this.e.layoutEdit = { per: l.per || 4, brk: { ...(l.brk || {}) } };
+    this.layMode = false; this.layDirty = false;
     this.v.el.classList.add('cc-writing');
     this.canvas = h('canvas', { class: 'cc-ink' });
     this.v.stage.append(this.canvas);
@@ -75,15 +80,22 @@ export class ChartWriter {
     this.ctx = this.canvas.getContext('2d'); this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.paint();
   }
+  get changes() { return this.edits.size + this.e.marks.size + (this.layDirty ? 1 : 0); }
   renderDock() {
-    const n = this.edits.size;
+    const n = this.changes; const L = this.e.layoutEdit;
     this.dock.replaceChildren(...[
       h('button', { class: 'btn labeled', onclick: () => this.cancel() }, t('ביטול')),
       h('button', { class: 'btn ghost', disabled: !this.undo.length, title: t('ביטול הפעולה האחרונה'), onclick: () => this.back() }, '↶'),
-      h('button', { class: 'btn ghost cc-pen' + (this.penOnly ? ' on' : ''), 'aria-pressed': String(this.penOnly),
+      h('button', { class: 'btn ghost cc-pen' + (this.layMode ? ' on' : ''), 'aria-pressed': String(this.layMode),
+        title: t('פריסה: שורות ושמות חלקים. נוגעים בתיבה'), onclick: () => this.setLayMode(!this.layMode) }, t('פריסה')),
+      this.layMode ? h('span', { class: 'cc-per' },
+        h('button', { class: 'btn ghost', disabled: L.per <= 2, 'aria-label': t('פחות תיבות בשורה'), onclick: () => this.setPer(L.per - 1) }, '−'),
+        h('span', {}, t('{n} בשורה', { n: L.per })),
+        h('button', { class: 'btn ghost', disabled: L.per >= 8, 'aria-label': t('יותר תיבות בשורה'), onclick: () => this.setPer(L.per + 1) }, '+')) : null,
+      this.layMode ? null : h('button', { class: 'btn ghost cc-pen' + (this.penOnly ? ' on' : ''), 'aria-pressed': String(this.penOnly),
         title: this.penOnly ? t('כותבים רק ב-Apple Pencil: היד על המסך לא נחשבת. נגיעה: לכתוב גם באצבע') : t('כותבים גם באצבע. נגיעה: רק Apple Pencil'),
         onclick: () => this.setPen(!this.penOnly) }, this.penOnly ? t('עט בלבד') : t('גם אצבע')),
-      h('span', { class: 'cc-dock-hint' }, n ? (n === 1 ? t('שינוי אחד') : t('{n} שינויים', { n })) : t('כתבו אקורד בתוך תיבה')),
+      h('span', { class: 'cc-dock-hint' }, n ? (n === 1 ? t('שינוי אחד') : t('{n} שינויים', { n })) : this.layMode ? t('געו בתיבה') : t('כתבו אקורד בתוך תיבה')),
       this.e.pages.length > 1 ? h('button', { class: 'btn ghost', title: t('עמוד קודם'), onclick: () => this.turn(-1) }, '‹') : null,
       this.e.pages.length > 1 ? h('button', { class: 'btn ghost', title: t('עמוד הבא'), onclick: () => this.turn(1) }, '›') : null,
       h('button', { class: 'btn labeled primary', disabled: this.busy, onclick: () => this.save() }, n ? t('שמירה') : t('סיום'))].filter(Boolean));
@@ -93,6 +105,8 @@ export class ChartWriter {
   // ---------------------------------------------------------------- ink
   pt(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, t: e.timeStamp }; }
   down(e) {
+    // laying out: a touch on a bar (finger or pen) opens its menu, nothing is drawn
+    if (this.layMode) { const bar = this.barAt(e.clientX, e.clientY); if (bar) this.barMenu(+bar.dataset.m); return; }
     if (e.pointerType === 'pen') {
       // the first time a pen writes here: from now on pen only. Anything the hand drew before it is gone
       let known = null; try { known = localStorage.getItem(PEN); } catch { /* */ }
@@ -175,8 +189,52 @@ export class ChartWriter {
   }
   back() {
     const u = this.undo.pop(); if (!u) return;
+    if (u.lay) { this.e.layoutEdit = JSON.parse(u.lay); this.layDirty = u.dirty; this.e.layout(); this.renderDock(); return; }
+    if (u.mark != null) { if (u.prev === undefined) this.e.marks.delete(u.mark); else this.e.marks.set(u.mark, u.prev); this.e.layout(); this.renderDock(); return; }
     if (u[1] === undefined) this.edits.delete(u[0]); else this.edits.set(u[0], u[1]);
     this.closePop(); this.e.show(); this.renderDock();
+  }
+
+  // ---------------------------------------------------------------- layout: lines and section names
+  setLayMode(on) {
+    this.layMode = on; clearTimeout(this.timer); this.strokes = []; this.cur = null; this.paint(); this.closePop();
+    this.v.el.classList.toggle('cc-laying', on);
+    this.renderDock();
+    if (on) toast(t('נוגעים בתיבה: שורה חדשה, חיבור לשורה הקודמת, או שם לחלק (Intro, A, פזמון…)'), 4000);
+  }
+  layChange(fn) {
+    this.undo.push({ lay: JSON.stringify(this.e.layoutEdit), dirty: this.layDirty });
+    fn(this.e.layoutEdit); this.layDirty = true;
+    this.e.layout(); this.renderDock();
+  }
+  setPer(n) { this.layChange(L => { L.per = Math.max(2, Math.min(8, n)); }); }
+  setMark(mi, text) {
+    const cur = this.e.chart.measures[mi].rehearsal || '';
+    this.undo.push({ mark: mi, prev: this.e.marks.has(mi) ? this.e.marks.get(mi) : undefined });
+    if (text === cur) this.e.marks.delete(mi); else this.e.marks.set(mi, text);
+    this.e.layout(); this.renderDock();
+  }
+  barMenu(mi) {
+    const rows = this.e.rows; const ri = rows.findIndex(r => r.some(m => m.i === mi));
+    if (ri < 0) return;
+    const first = rows[ri][0].i === mi;
+    const name = (this.e.bars()[mi] || {}).rehearsal || '';
+    const L = this.e.layoutEdit;
+    const custom = L.per !== 4 || Object.keys(L.brk).length;
+    let sh;
+    const go = fn => () => { sh.close(); fn(); };
+    const chip = x => h('button', { class: 'chip' + (x === name ? ' on' : ''), onclick: go(() => this.setMark(mi, x)) }, x);
+    const body = h('div', { class: 'cc-barmenu' },
+      first && ri === 0 ? null
+        : first ? h('button', { class: 'btn labeled big', onclick: go(() => this.layChange(l => { l.brk[mi] = 0; })) }, t('חיבור לשורה הקודמת'))
+          : h('button', { class: 'btn labeled big', onclick: go(() => this.layChange(l => { l.brk[mi] = 1; })) }, t('שורה חדשה מכאן')),
+      h('h4', {}, t('שם החלק שמתחיל כאן')),
+      h('div', { class: 'chips', dir: 'ltr' }, ...['Intro', 'A', 'B', 'C', 'D', 'Verse', 'Pre', 'Chorus', 'Bridge', 'Solo', 'Inter', 'Outro'].map(chip)),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn labeled', onclick: go(async () => { const v = await promptBox(t('שם החלק בתיבה {m}', { m: mi + 1 }), name, 'Intro, A, Verse, Chorus, בית, פזמון'); if (v != null) this.setMark(mi, v.trim()); }) }, t('שם אחר…')),
+        name ? h('button', { class: 'btn labeled danger', onclick: go(() => this.setMark(mi, '')) }, t('בלי שם')) : null),
+      custom ? h('button', { class: 'btn labeled ghost-line', onclick: go(() => this.layChange(l => { l.per = 4; l.brk = {}; })) }, t('איפוס הפריסה: ארבע תיבות בשורה')) : null);
+    sh = sheet(t('תיבה {m}', { m: mi + 1 }), body);
   }
 
   // ---------------------------------------------------------------- the little menu over a chord
@@ -227,12 +285,12 @@ export class ChartWriter {
     clearTimeout(this.timer); this.closePop();
     if (this.ro) this.ro.disconnect();
     this.canvas.remove(); this.dock.remove();
-    this.v.el.classList.remove('cc-writing');
-    this.e.edits = null; this.e.writer = null;
+    this.v.el.classList.remove('cc-writing', 'cc-laying');
+    this.e.edits = null; this.e.marks = null; this.e.layoutEdit = null; this.e.writer = null;
     this.e.show();
   }
   async cancel() {
-    if (this.edits.size && !await confirmBox(t('לצאת בלי לשמור את האקורדים שנכתבו?'), t('יציאה בלי שמירה'), true)) return;
+    if (this.changes && !await confirmBox(t('לצאת בלי לשמור את האקורדים שנכתבו?'), t('יציאה בלי שמירה'), true)) return;
     this.stop();
   }
 
@@ -250,8 +308,16 @@ export class ChartWriter {
   }
 
   async save() {
-    if (!this.edits.size) return this.stop();
+    if (!this.changes) return this.stop();
     if (this.busy) return;
+    const layout = this.layDirty ? { per: this.e.layoutEdit.per, brk: { ...this.e.layoutEdit.brk } } : null;
+    // only the layout: kept with the song, the file stays as it is
+    if (!this.edits.size && !this.e.marks.size) {
+      store.updateMeta(this.v.scoreId, { chartLayout: layout });
+      const e = this.e; this.stop(); e.layout(); toast(t('הפריסה נשמרה'));
+      return;
+    }
+    const marks = [...this.e.marks];
     const s = this.v.score; const ver = s.version;
     if (!ver.mscz && !await confirmBox(t('השיר יישמר כקובץ MuseScore, והתווים (גם ה-PDF והתפקידים) ייכתבו מחדש ב-MuseScore שבאייפד. הגרסה הקודמת נשארת בהיסטוריית הגרסאות.'), t('שמירה'))) return;
     this.busy = true; this.renderDock();
@@ -283,11 +349,14 @@ export class ChartWriter {
         if (txt) used.add(ed.m + ':' + tick);
         d.setChordSymbol(staff, ed.m, tick, txt);
       }
+      // section names: rehearsal marks, at the start of their bar (in the score and in every part)
+      for (const [mi, text] of marks) d.setSystemText(mi, 0, 'RehearsalMark', text);
       const { saveEdited } = await import('./importer.js');
       const res = await saveEdited(this.v.scoreId, d.save(), []);
+      if (layout) store.updateMeta(this.v.scoreId, { chartLayout: layout });
       // the chosen guesses teach the reader this handwriting
       for (const ed of eds) if (ed.chars && ed.text) keepSamples(ed.chars);
-      toast(res.status === 'same' ? t('אין שינוי בקובץ') : moved ? t('האקורדים נשמרו. {n} מהם הוזזו לצליל הקרוב בתיבה', { n: moved }) : t('האקורדים נשמרו: גרסה {v}', { v: this.v.score.version.v }), 4000);
+      toast(res.status === 'same' ? t('אין שינוי בקובץ') : moved ? t('האקורדים נשמרו. {n} מהם הוזזו לצליל הקרוב בתיבה', { n: moved }) : !eds.length ? t('נשמר: גרסה {v}', { v: this.v.score.version.v }) : t('האקורדים נשמרו: גרסה {v}', { v: this.v.score.version.v }), 4000);
       this.busy = false;
       this.stop();
       store.updateMeta(this.v.scoreId, { view: 'chords' });
