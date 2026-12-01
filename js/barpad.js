@@ -402,6 +402,7 @@ class BarPad {
       if (mode === 'chords') store.updateMeta(v.scoreId, { view: 'chords' });   // back to the view the bar was opened from
       await v.loadSong({});
       if (v.mode !== mode) await v.setMode(mode);
+      await v.startEdit(true);   // the bar was opened from edit mode: still in it
     } catch (err) {
       console.error(err); this.busy = false; this.doneB.disabled = false; this.note.textContent = '';
       toast(t('השמירה נכשלה: {msg}', { msg: err.message || err }), 6000);

@@ -204,6 +204,7 @@ class Viewer {
   async liveReason() { return this.noteEd ? '' : liveReason(this.score, this.partName); }
 
   async setMode(mode, { atEnd = false, chosen = false } = {}) {
+    if (this.editing && mode !== 'live') this.stopEdit();
     const s = this.score;
     if (chosen) store.updateMeta(this.scoreId, { view: mode === 'chords' ? 'chords' : null });
     if (mode === 'chords' && !this.chords) mode = s.hasPdf ? 'page' : 'live';
@@ -414,7 +415,8 @@ class Viewer {
           h('span', {}, keyLabel || t('טון')), this.semis ? h('small', {}, semisLabel(this.semis)) : null),
         (guest ? parts.length > 1 : parts.length || this.mode === 'live' || this.mode === 'chords') ? h('button', { class: 'vt-text vt-part', onclick: () => this.partSheet(), title: t('פרט') }, ...(this.partName || '').split(' + ').map(n => instIcon(n, { score: true })), h('span', { dir: 'auto' }, this.partName || t('פרטיטורה')), this.treble && this.mode === 'live' ? h('small', { class: 'vt-readkey' }, t('מפתח סול')) : null, this.mode !== 'page' && this.engine && this.engine.readKey && this.engine.readKey() ? h('small', { class: 'vt-readkey' }, t('ב-{key}', { key: readKeyLabel(this.engine.readKey()) })) : null) : null,
         this.mode === 'page' && !guest ? btn('pen', t('עיפרון'), () => this.startPencil(), 'ghost') : null,
-        this.mode === 'chords' && !guest ? btn('pen', t('כתיבת אקורדים'), () => this.engine && this.engine.startWrite && this.engine.startWrite(), 'ghost') : null,
+        (this.mode === 'chords' || this.mode === 'live') && !guest ? btn('pen', t('עריכה'), () => this.toggleEdit(), 'ghost' + (this.editing || (this.engine && this.engine.writer) ? ' on' : '')) : null,
+        guest ? null : btn('share', t('שיתוף'), () => this.shareSheet(), 'ghost'),
         fullscreenButton(),
         this.mode === 'live' ? btn('play', t('ניגון'), () => this.engine.playSheet && this.engine.playSheet(), 'ghost') : null,
         // a running metronome stays in reach so it can be stopped
@@ -570,6 +572,107 @@ class Viewer {
       await this.loadSong({});
       if (this.mode !== mode && mode !== 'page') await this.setMode(mode);
     } catch (err) { console.error(err); toast(t('השמירה נכשלה: {msg}', { msg: err.message || err }), 7000); }
+  }
+  // ---------------------------------------------------------------- sharing a song
+  // Which parts, in which format: PDF (one file for each part picked, in the key shown when MuseScore made
+  // it), MusicXML (one file with the parts picked), the MuseScore file, or a .medalioz for this app (the last
+  // two hold the whole song). Handed to the iPad's own share sheet; on a computer the files are downloaded.
+  shareSheet() {
+    const s = this.score; const ver = s.version;
+    const names = this.mode !== 'page' && this.engine && this.engine.partList ? this.engine.partList() : ver.parts.map(p => p.name);
+    const has = { pdf: !!(ver.score || ver.parts.length), xml: !!ver.xml, mscz: !!ver.mscz, medalioz: true };
+    let fmt = has.pdf ? 'pdf' : has.xml ? 'xml' : 'medalioz';
+    const picked = new Set([this.partName && !this.partName.includes(' + ') && names.includes(this.partName) ? this.partName : '']);
+    const safe = x => String(x || 'song').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'song';
+    const list = h('div', { class: 'list' }); const note = h('p', { class: 'hint' }); const go = h('button', { class: 'btn labeled primary big' }, icon('share'), t('שיתוף'));
+    const draw = () => {
+      const per = fmt === 'pdf' || fmt === 'xml';
+      const row = (key, label) => {
+        const cb = h('input', { type: 'checkbox', class: 'switch' }); cb.checked = picked.has(key); cb.disabled = !per;
+        cb.onchange = () => { cb.checked ? picked.add(key) : picked.delete(key); go.disabled = per && !picked.size; };
+        return h('label', { class: 'field toggle' + (per ? '' : ' off') }, key ? withInst(key) : withInst('', label, { score: true }), cb);
+      };
+      // (a PDF only of what MuseScore exported; the MusicXML has no "full score" apart from all its parts)
+      const rows = [];
+      if (fmt !== 'pdf' || ver.score || !ver.parts.length) rows.push(row('', t('פרטיטורה מלאה')));
+      for (const n of (fmt === 'pdf' ? ver.parts.map(p => p.name) : names)) rows.push(row(n));
+      list.replaceChildren(...rows);
+      note.textContent = fmt === 'mscz' ? t('קובץ MuseScore אחד שמכיל את הפרטיטורה ואת כל הפרטים.') : fmt === 'medalioz' ? t('קובץ לאפליקציה הזאת: השיר כולו, עם כל הקבצים שלו.')
+        : fmt === 'xml' ? t('קובץ MusicXML אחד עם הפרטים שנבחרו.') : this.semis ? t('PDF לכל פרט שנבחר, בטון המוצג אם MuseScore ייצא אותו.') : t('PDF לכל פרט שנבחר.');
+      go.disabled = per && !picked.size;
+    };
+    const seg = segmented([{ value: 'pdf', label: 'PDF' }, { value: 'xml', label: 'MusicXML' }, { value: 'mscz', label: 'MuseScore' }, { value: 'medalioz', label: 'Medalioz' }].filter(o => has[o.value]), fmt, v => { fmt = v; draw(); });
+    const sh = sheet(t('שיתוף "{title}"', { title: s.title }), h('div', { class: 'cc-barmenu' }, h('div', { class: 'field' }, h('span', {}, t('פורמט')), seg), h('h4', {}, t('מה לשתף')), list, note, go));
+    draw();
+    go.onclick = async () => {
+      go.disabled = true; toast(t('מכין את הקובץ…'), 20000);
+      try {
+        const files = []; const title = safe(s.title);
+        if (fmt === 'pdf') {
+          for (const key of picked) {
+            const ref = key ? store.pdfRef(s, key, this.semis) : ((this.semis && (ver.transposed || {})[this.semis]) || ver).score;
+            if (!ref || !ref.pdfKey) continue;
+            files.push(new File([await store.blobBuffer(ref.pdfKey)], (key ? `${title} - ${safe(key)}` : title) + '.pdf', { type: 'application/pdf' }));
+          }
+        } else if (fmt === 'xml') {
+          let xml = await store.loadXml(s); let tag = '';
+          if (!picked.has('') && picked.size) {
+            const { nameKey } = await import('./live.js');
+            const want = new Set([...picked].map(nameKey));
+            const d = new DOMParser().parseFromString(xml, 'application/xml');
+            const keep = new Set([...d.querySelectorAll('part-list > score-part')].filter(sp => want.has(nameKey((sp.querySelector('part-name') || {}).textContent || ''))).map(sp => sp.getAttribute('id')));
+            if (keep.size) {
+              for (const el of [...d.querySelectorAll('part-list > score-part'), ...d.querySelectorAll('score-partwise > part')]) if (!keep.has(el.getAttribute('id'))) el.parentNode.removeChild(el);
+              xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(d).replace(/^\s*<\?xml[^>]*\?>\s*/, '');
+              tag = ' - ' + [...picked].map(safe).join(', ');
+            }
+          }
+          files.push(new File([xml], title + tag + '.musicxml', { type: 'application/vnd.recordare.musicxml+xml' }));
+        } else if (fmt === 'mscz') files.push(new File([await store.blobBuffer(ver.mscz.key)], title + '.mscz', { type: 'application/octet-stream' }));
+        else {
+          const { buildMedalioz } = await import('./medalioz.js');
+          const r = await buildMedalioz({ name: s.title, items: [{ scoreId: s.id }] });
+          files.push(new File([r.bytes], title + '.medalioz', { type: 'application/octet-stream' }));
+        }
+        if (!files.length) throw new Error(t('אין קובץ כזה לפרטים שנבחרו'));
+        toast('');
+        sh.close();
+        if (navigator.canShare && navigator.canShare({ files })) await navigator.share({ files }).catch(e => { if (e.name !== 'AbortError') throw e; });
+        else for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+        return files.map(f => f.name);
+      } catch (err) { console.error(err); go.disabled = false; toast(t('השיתוף נכשל: {msg}', { msg: err.message || err }), 5000); }
+    };
+    return { go, pick: (k, on) => { on ? picked.add(k) : picked.delete(k); draw(); }, format: v => { fmt = v; draw(); }, state: () => ({ fmt, picked: [...picked], formats: Object.keys(has).filter(k => has[k]), rows: [...list.querySelectorAll('label')].map(l => l.textContent.trim()) }) };
+  }
+
+  // ---------------------------------------------------------------- edit mode (the pencil at the top)
+  // One mode for all editing. In the chord chart: chords written by hand, and the bars (hold: pick them and
+  // choose what to do; double tap: write the bar's notes). In Live: the same bar gestures, and the note
+  // editor for what handwriting does not cover. Outside it nothing edits, and a tap turns the page at once.
+  // quiet: coming back into it after a save (no opening hint over the "saved" message)
+  async startEdit(quiet = false) {
+    if (store.state.guest || this.perform) return;
+    if (this.mode === 'chords') { if (this.engine && this.engine.startWrite) await this.engine.startWrite(quiet); this.renderChrome(); return; }
+    if (this.mode !== 'live' || this.noteEd) return;
+    this.editing = true; this.el.classList.add('bar-editing');
+    if (!this.editDock) {
+      this.editDock = h('div', { class: 'cc-dock', dir: 'auto' },
+        h('button', { class: 'btn labeled', onclick: () => this.stopEdit() }, t('סיום')),
+        h('span', { class: 'cc-dock-hint' }, t('החזקה על תיבה: סימון ופעולות · הקשה כפולה: כתיבת תווים')),
+        h('button', { class: 'btn labeled', onclick: () => { this.stopEdit(); this.startNoteEdit(); } }, t('עריכה מדויקת')));
+      this.el.append(this.editDock);
+    }
+    this.renderChrome();
+  }
+  stopEdit() {
+    this.editing = false; this.el.classList.remove('bar-editing');
+    if (this.editDock) { this.editDock.remove(); this.editDock = null; }
+    if (this.gest) { this.gest.clip = null; this.gest.select(null); }
+    this.renderChrome();
+  }
+  toggleEdit() {
+    if (this.mode === 'chords') { const w = this.engine && this.engine.writer; if (w) w.cancel(); else this.startEdit(); return; }
+    if (this.editing) this.stopEdit(); else this.startEdit();
   }
   metroSheet() {
     const bpm = h('input', { type: 'number', class: 'input', value: this.metro.bpm, min: 20, max: 320, inputmode: 'numeric' });

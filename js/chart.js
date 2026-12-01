@@ -252,11 +252,11 @@ export class ChartEngine {
   markSel(r) { this.sel = r; for (const b of this.wrap.querySelectorAll('.cc-bar[data-m]')) b.classList.toggle('sel', !!r && +b.dataset.m >= r[0] && +b.dataset.m <= r[1]); }
 
   // writing chords by hand (chartedit.js)
-  async startWrite() {
+  async startWrite(quiet = false) {
     if (this.writer || !this.chart) return;
     const { ChartWriter } = await import('./chartedit.js');
     this.writer = new ChartWriter(this);
-    this.writer.start();
+    this.writer.start(quiet);
   }
   // a bar's chords with what was written on it (not saved yet)
   chordsFor(m) {

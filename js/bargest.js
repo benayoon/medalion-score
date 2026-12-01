@@ -20,10 +20,11 @@ export function shiftChord(text, semis) {
 
 export class BarGestures {
   constructor(v) { this.v = v; this.sel = null; this.timer = 0; this.fired = false; this.first = null; this.clip = null; this.hit = null; }
+  // only in edit mode (the pencil at the top): in the chart that is the chord writer, in Live the edit bar
   ok() {
-    const v = this.v;
-    return !v.perform && !v.locked && !store.state.guest && !v.noteEd && !(v.annot && v.annot.editing) && !v.pad
-      && (v.mode === 'live' || v.mode === 'chords') && v.engine && v.engine.barAt && !v.engine.writer && !v.engine.edit;
+    const v = this.v; const e = v.engine;
+    const on = v.mode === 'chords' ? !!(e && e.writer) : v.mode === 'live' ? !!v.editing : false;
+    return on && !v.perform && !v.locked && !store.state.guest && !v.noteEd && !(v.annot && v.annot.editing) && !v.pad && !!e.barAt && !e.edit;
   }
   off() { clearTimeout(this.timer); this.timer = 0; }
   down(e) {
@@ -63,7 +64,18 @@ export class BarGestures {
     await v.setMode('live');
   }
   select(r) { this.sel = r; const e = this.v.engine; if (e && e.markSel) e.markSel(r); }
+  // what the chord writer holds and has not saved (chords, section names, layout, deleted bars) goes into the
+  // file first: the next step writes the file itself. → false: the player said no
+  async settle() {
+    const w = this.v.engine && this.v.engine.writer;
+    if (!w || !w.changes) return true;
+    if (!await confirmBox(t('קודם נשמרים השינויים שעוד לא נשמרו (אקורדים, שמות חלקים, פריסה). להמשיך?'), t('שמירה'))) return false;
+    await w.save();
+    await this.v.startEdit(true);
+    return !(this.v.engine.writer && this.v.engine.writer.changes);
+  }
   async openPad(hit) {
+    if (!await this.settle()) return;
     const { openBarPad } = await import('./barpad.js');
     this.v.pad = openBarPad(this.v, hit);
   }
@@ -71,14 +83,41 @@ export class BarGestures {
   // ---------------------------------------------------------------- what to do with the bars picked
   menu() {
     const [m0, m1] = this.sel; const n = m1 - m0 + 1; const v = this.v;
+    const w = v.mode === 'chords' ? v.engine.writer : null;
     let sh; let acted = false;
     const go = fn => () => { acted = true; sh.close(); fn(); };
     const tr = s => go(() => this.transpose(m0, m1, s));
+    let layout = null;
+    if (w) {
+      // the chart: where its lines break, how many bars in a line, the name of the section that starts here
+      const rows = v.engine.rows; const ri = rows.findIndex(r => r.some(m => m.i === m0));
+      const first = ri >= 0 && rows[ri][0].i === m0;
+      const name = (v.engine.bars()[m0] || {}).rehearsal || '';
+      const L = v.engine.layoutEdit;
+      const mark = x => go(() => { this.select(null); w.setMark(m0, x); });
+      layout = [
+        h('div', { class: 'row' },
+          first && ri === 0 ? null : first ? h('button', { class: 'btn labeled', onclick: go(() => { this.select(null); w.layChange(l => { l.brk[m0] = 0; }); }) }, t('חיבור לשורה הקודמת'))
+            : h('button', { class: 'btn labeled', onclick: go(() => { this.select(null); w.layChange(l => { l.brk[m0] = 1; }); }) }, t('שורה חדשה מכאן')),
+          h('span', { class: 'cc-per' },
+            h('button', { class: 'btn ghost', disabled: L.per <= 2, 'aria-label': t('פחות תיבות בשורה'), onclick: go(() => { this.select(null); w.setPer(L.per - 1); }) }, '−'),
+            h('span', {}, t('{n} בשורה', { n: L.per })),
+            h('button', { class: 'btn ghost', disabled: L.per >= 8, 'aria-label': t('יותר תיבות בשורה'), onclick: go(() => { this.select(null); w.setPer(L.per + 1); }) }, '+'))),
+        h('h4', {}, t('שם החלק שמתחיל כאן')),
+        h('div', { class: 'chips', dir: 'ltr' },
+          ...['Intro', 'A', 'B', 'C', 'Verse', 'Pre', 'Chorus', 'Bridge', 'Solo', 'Outro'].map(x => h('button', { class: 'chip' + (x === name ? ' on' : ''), onclick: mark(x) }, x)),
+          h('button', { class: 'chip add', onclick: go(async () => { this.select(null); const { promptBox } = await import('./ui.js'); const val = await promptBox(t('שם החלק בתיבה {m}', { m: m0 + 1 }), name, 'Intro, A, Verse, Chorus, בית, פזמון'); if (val != null) w.setMark(m0, val.trim()); }) }, t('שם אחר…')),
+          name ? h('button', { class: 'chip', onclick: mark('') }, t('בלי שם')) : null),
+        h('h4', {}, t('התווים')),
+      ];
+    }
     const body = h('div', { class: 'cc-barmenu' },
       this.clip ? h('button', { class: 'btn labeled big primary', onclick: go(() => this.paste(m0)) }, t('הדבקה כאן')) : null,
-      h('button', { class: 'btn labeled big', onclick: go(() => this.slashes(m0, m1)) }, t('מילוי בסלאשים')),
-      h('button', { class: 'btn labeled big', onclick: go(() => this.lock(m0, m1)) }, t('נעילה בשורה אחת')),
-      h('button', { class: 'btn labeled big', onclick: go(() => { this.clip = { m0, m1 }; this.select(null); toast(t('הועתק. געו בתיבה שממנה להדביק'), 5000); }) }, t('העתקה')),
+      ...(layout || []),
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'btn labeled', onclick: go(() => this.slashes(m0, m1)) }, t('מילוי בסלאשים')),
+        h('button', { class: 'btn labeled', onclick: go(() => this.lock(m0, m1)) }, t('נעילה בשורה אחת')),
+        h('button', { class: 'btn labeled', onclick: go(() => { this.clip = { m0, m1 }; this.select(null); toast(t('הועתק. געו בתיבה שממנה להדביק'), 5000); }) }, t('העתקה'))),
       h('h4', {}, t('טרנספוזיציה')),
       h('div', { class: 'chips', dir: 'ltr' },
         h('button', { class: 'chip', onclick: tr(-12) }, t('אוקטבה ↓')), h('button', { class: 'chip', onclick: tr(-2) }, t('טון ↓')), h('button', { class: 'chip', onclick: tr(-1) }, t('חצי טון ↓')),
@@ -90,8 +129,10 @@ export class BarGestures {
 
   // the song's MuseScore file, changed by fn and saved as a new version; the view comes back as it was
   async edit(fn) {
-    const v = this.v; const s = v.score; const mode = v.mode;
+    const v = this.v; const mode = v.mode;
     this.select(null);
+    if (!await this.settle()) return;
+    const s = v.score;
     if (!s.version.mscz && !await confirmBox(t('השיר יישמר כקובץ MuseScore, והתווים (גם ה-PDF והתפקידים) ייכתבו מחדש ב-MuseScore שבאייפד. הגרסה הקודמת נשארת בהיסטוריית הגרסאות.'), t('שמירה'))) return;
     toast(t('שומר…'), 60000);
     try {
@@ -111,11 +152,15 @@ export class BarGestures {
       if (mode === 'chords') store.updateMeta(v.scoreId, { view: 'chords' });
       await v.loadSong({});
       if (v.mode !== mode) await v.setMode(mode);
+      await v.startEdit(true);   // still editing: the next bar can be picked at once
     } catch (err) { console.error(err); toast(t('השמירה נכשלה: {msg}', { msg: err.message || err }), 6000); }
   }
   slashes(m0, m1) { return this.edit((d, { notes }) => { d.fillSlashes(notes, m0, m1); }); }
   async remove(m0, m1) {
     const n = m1 - m0 + 1;
+    // in the chart: with the rest of what is being edited (↶ brings the bars back, Save deletes them)
+    const w = this.v.mode === 'chords' ? this.v.engine.writer : null;
+    if (w) { this.select(null); w.remove(Array.from({ length: n }, (_, k) => m0 + k)); return; }
     if (!await confirmBox(n === 1 ? t('למחוק את התיבה מהשיר? התווים שבה יימחקו מהפרטיטורה ומכל התפקידים. הגרסה הקודמת נשארת בהיסטוריית הגרסאות.')
       : t('למחוק {n} תיבות מהשיר? התווים שבהן יימחקו מהפרטיטורה ומכל התפקידים. הגרסה הקודמת נשארת בהיסטוריית הגרסאות.', { n }), t('מחיקה'), true)) return this.select(null);
     return this.edit(d => {
@@ -154,10 +199,9 @@ export class BarGestures {
   lock(m0, m1) {
     const v = this.v;
     if (v.mode === 'chords') {
-      const L = v.meta.chartLayout || {}; const brk = { ...(L.brk || {}) };
-      brk[m0] = 1; for (let k = m0 + 1; k <= m1; k++) brk[k] = 0; brk[m1 + 1] = 1;
-      store.updateMeta(v.scoreId, { chartLayout: { per: L.per || 4, brk } });
-      this.select(null); v.engine.layout(); toast(t('התיבות בשורה אחת'));
+      this.select(null);
+      v.engine.writer.layChange(l => { l.brk[m0] = 1; for (let k = m0 + 1; k <= m1; k++) l.brk[k] = 0; l.brk[m1 + 1] = 1; });
+      toast(t('התיבות בשורה אחת'));
       return;
     }
     return this.edit(d => {

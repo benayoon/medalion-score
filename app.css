@@ -784,6 +784,9 @@ body.in-viewer .guest { display: none; }
 .cc-bar.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .bar-sel { fill: var(--accent, #0a84ff); fill-opacity: .2; pointer-events: none; }
 .live-wrap, .live-page { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.row.wrap { flex-wrap: wrap; }
+.bar-editing .live-page { outline: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: -2px; }
+.field.toggle.off { opacity: .4; }
 .cc-barmenu { display: flex; flex-direction: column; gap: 12px; }
 .cc-barmenu h4 { margin: 4px 0 0; font-size: 14px; opacity: .7; font-weight: 600; }
 .cc-barmenu .chips { display: flex; flex-wrap: wrap; gap: 8px; }

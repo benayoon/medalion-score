@@ -3,7 +3,7 @@
 // chord: change it, type it or remove it. "שמירה" writes every chord into the song's MuseScore file (a new
 // version; the one before stays in the history), so live mode and the PDFs have them too. What the player
 // accepts teaches the reader that player's handwriting.
-import { h, toast, confirmBox, promptBox, sheet } from './ui.js';
+import { h, toast, confirmBox, promptBox } from './ui.js';
 import * as store from './store.js';
 import { t } from './i18n.js';
 import { recognize, splitChords, setOwnSamples, sampleOf } from './ink.js';
@@ -48,14 +48,14 @@ export class ChartWriter {
   get penOnly() { try { return localStorage.getItem(PEN) === '1'; } catch { return false; } }
   setPen(v) { try { localStorage.setItem(PEN, v ? '1' : '0'); } catch { /* private: only for now */ } this.renderDock(); }
 
-  start() {
+  start(quiet = false) {
     setOwnSamples(loadSamples());
     this.e.edits = new Map();
     // section names (measure → text, '' removes one) and the layout, edited here and kept on Save
     this.e.marks = new Map();
     const l = this.v.meta.chartLayout || {};
     this.e.layoutEdit = { per: l.per || 4, brk: { ...(l.brk || {}) } };
-    this.layMode = false; this.layDirty = false;
+    this.layDirty = false;
     this.e.gone = new Set();   // bars being deleted from the song
     this.v.el.classList.add('cc-writing');
     this.canvas = h('canvas', { class: 'cc-ink' });
@@ -72,7 +72,7 @@ export class ChartWriter {
     this.v.el.append(this.dock);
     this.renderDock();
     this.e.show();
-    toast(t('כותבים אקורד בתוך תיבה. נגיעה באקורד: תיקון או מחיקה'), 4000);
+    if (!quiet) toast(t('מצב עריכה: כותבים אקורד בעט בתוך תיבה · החזקה על תיבה מסמנת (וגרירה: כמה תיבות) · הקשה כפולה פותחת את התיבה לתווים'), 6000);
   }
   size() {
     const r = this.v.stage.getBoundingClientRect(); const dpr = window.devicePixelRatio || 1;
@@ -87,16 +87,10 @@ export class ChartWriter {
     this.dock.replaceChildren(...[
       h('button', { class: 'btn labeled', onclick: () => this.cancel() }, t('ביטול')),
       h('button', { class: 'btn ghost', disabled: !this.undo.length, title: t('ביטול הפעולה האחרונה'), onclick: () => this.back() }, '↶'),
-      h('button', { class: 'btn ghost cc-pen' + (this.layMode ? ' on' : ''), 'aria-pressed': String(this.layMode),
-        title: t('פריסה: שורות ושמות חלקים. נוגעים בתיבה'), onclick: () => this.setLayMode(!this.layMode) }, t('פריסה')),
-      this.layMode ? h('span', { class: 'cc-per' },
-        h('button', { class: 'btn ghost', disabled: L.per <= 2, 'aria-label': t('פחות תיבות בשורה'), onclick: () => this.setPer(L.per - 1) }, '−'),
-        h('span', {}, t('{n} בשורה', { n: L.per })),
-        h('button', { class: 'btn ghost', disabled: L.per >= 8, 'aria-label': t('יותר תיבות בשורה'), onclick: () => this.setPer(L.per + 1) }, '+')) : null,
-      this.layMode ? null : h('button', { class: 'btn ghost cc-pen' + (this.penOnly ? ' on' : ''), 'aria-pressed': String(this.penOnly),
+      h('button', { class: 'btn ghost cc-pen' + (this.penOnly ? ' on' : ''), 'aria-pressed': String(this.penOnly),
         title: this.penOnly ? t('כותבים רק ב-Apple Pencil: היד על המסך לא נחשבת. נגיעה: לכתוב גם באצבע') : t('כותבים גם באצבע. נגיעה: רק Apple Pencil'),
         onclick: () => this.setPen(!this.penOnly) }, this.penOnly ? t('עט בלבד') : t('גם אצבע')),
-      h('span', { class: 'cc-dock-hint' }, n ? (n === 1 ? t('שינוי אחד') : t('{n} שינויים', { n })) : this.layMode ? t('געו בתיבה') : t('כתבו אקורד בתוך תיבה')),
+      h('span', { class: 'cc-dock-hint' }, n ? (n === 1 ? t('שינוי אחד') : t('{n} שינויים', { n })) : t('עט: אקורד · החזקה: סימון תיבות · הקשה כפולה: תווים')),
       this.e.pages.length > 1 ? h('button', { class: 'btn ghost', title: t('עמוד קודם'), onclick: () => this.turn(-1) }, '‹') : null,
       this.e.pages.length > 1 ? h('button', { class: 'btn ghost', title: t('עמוד הבא'), onclick: () => this.turn(1) }, '›') : null,
       h('button', { class: 'btn labeled primary', disabled: this.busy, onclick: () => this.save() }, n ? t('שמירה') : t('סיום'))].filter(Boolean));
@@ -106,8 +100,6 @@ export class ChartWriter {
   // ---------------------------------------------------------------- ink
   pt(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, t: e.timeStamp }; }
   down(e) {
-    // laying out: a touch on a bar (finger or pen) opens its menu, nothing is drawn
-    if (this.layMode) { const bar = this.barAt(e.clientX, e.clientY); if (bar) this.barMenu(+bar.dataset.m); return; }
     if (e.pointerType === 'pen') {
       // the first time a pen writes here: from now on pen only. Anything the hand drew before it is gone
       let known = null; try { known = localStorage.getItem(PEN); } catch { /* */ }
@@ -118,25 +110,34 @@ export class ChartWriter {
       }
     } else if (this.penOnly) return;
     if (!e.isPrimary || this.cur) return;
+    // held still: bars are being picked, not written on (bargest.js; with "pencil only", only the pencil does it)
+    this.v.gest.down(e);
     clearTimeout(this.timer); this.closePop();
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* (no capture for this pointer: fine) */ }
     this.cur = [this.pt(e)]; this.cur.pen = e.pointerType === 'pen'; this.cur.id = e.pointerId;
     this.strokes.push(this.cur); this.paint();
   }
+  dropCur() { if (!this.cur) return; this.strokes = this.strokes.filter(x => x !== this.cur); this.cur = null; this.paint(); }
   move(e) {
+    this.v.gest.move(e);
+    if (this.v.gest.fired) return this.dropCur();
     if (!this.cur || e.pointerId !== this.cur.id) return;
     const co = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const x of (co.length ? co : [e])) this.cur.push(this.pt(x));
     this.paint();
   }
   up(e) {
+    if (this.v.gest.up()) return this.dropCur();
     if (!this.cur || e.pointerId !== this.cur.id) return;
     const s = this.cur; this.cur = null;
     const len = s.reduce((a, p, i) => a + (i ? Math.hypot(p.x - s[i - 1].x, p.y - s[i - 1].y) : 0), 0);
     // a tap, not a stroke: on a chord, its menu
     if (len < 8 && s.at(-1).t - s[0].t < 350 && this.strokes.length === 1) {
       this.strokes = []; this.paint();
-      return this.tapAt(e.clientX, e.clientY);
+      // (a second tap opens the bar to write its notes: the tap waits a moment for it)
+      const x = e.clientX, y = e.clientY;
+      if (this.v.gest.tap(e, () => this.tapAt(x, y))) return;
+      return this.tapAt(x, y);
     }
     this.timer = setTimeout(() => this.read(), e.pointerType === 'pen' ? 650 : 900);
   }
@@ -198,12 +199,6 @@ export class ChartWriter {
   }
 
   // ---------------------------------------------------------------- layout: lines and section names
-  setLayMode(on) {
-    this.layMode = on; clearTimeout(this.timer); this.strokes = []; this.cur = null; this.paint(); this.closePop();
-    this.v.el.classList.toggle('cc-laying', on);
-    this.renderDock();
-    if (on) toast(t('נוגעים בתיבה: שורה חדשה, חיבור לשורה הקודמת, או שם לחלק (Intro, A, פזמון…)'), 4000);
-  }
   layChange(fn) {
     this.undo.push({ lay: JSON.stringify(this.e.layoutEdit), dirty: this.layDirty });
     fn(this.e.layoutEdit); this.layDirty = true;
@@ -226,33 +221,6 @@ export class ChartWriter {
     for (const m of add) this.e.gone.add(m);
     this.e.layout(); this.renderDock();
   }
-  barMenu(mi) {
-    const rows = this.e.rows; const ri = rows.findIndex(r => r.some(m => m.i === mi));
-    if (ri < 0) return;
-    const first = rows[ri][0].i === mi;
-    const name = (this.e.bars()[mi] || {}).rehearsal || '';
-    const L = this.e.layoutEdit;
-    const custom = L.per !== 4 || Object.keys(L.brk).length;
-    let sh;
-    const go = fn => () => { sh.close(); fn(); };
-    const chip = x => h('button', { class: 'chip' + (x === name ? ' on' : ''), onclick: go(() => this.setMark(mi, x)) }, x);
-    const body = h('div', { class: 'cc-barmenu' },
-      first && ri === 0 ? null
-        : first ? h('button', { class: 'btn labeled big', onclick: go(() => this.layChange(l => { l.brk[mi] = 0; })) }, t('חיבור לשורה הקודמת'))
-          : h('button', { class: 'btn labeled big', onclick: go(() => this.layChange(l => { l.brk[mi] = 1; })) }, t('שורה חדשה מכאן')),
-      h('h4', {}, t('שם החלק שמתחיל כאן')),
-      h('div', { class: 'chips', dir: 'ltr' }, ...['Intro', 'A', 'B', 'C', 'D', 'Verse', 'Pre', 'Chorus', 'Bridge', 'Solo', 'Inter', 'Outro'].map(chip)),
-      h('div', { class: 'row' },
-        h('button', { class: 'btn labeled', onclick: go(async () => { const v = await promptBox(t('שם החלק בתיבה {m}', { m: mi + 1 }), name, 'Intro, A, Verse, Chorus, בית, פזמון'); if (v != null) this.setMark(mi, v.trim()); }) }, t('שם אחר…')),
-        name ? h('button', { class: 'btn labeled danger', onclick: go(() => this.setMark(mi, '')) }, t('בלי שם')) : null),
-      h('h4', {}, t('מחיקה מהשיר')),
-      h('div', { class: 'row' },
-        h('button', { class: 'btn labeled danger', onclick: go(() => this.remove([mi])) }, t('מחיקת התיבה')),
-        rows[ri].length > 1 ? h('button', { class: 'btn labeled danger', onclick: go(() => this.remove(rows[ri].map(m => m.i))) }, t('מחיקת השורה ({n} תיבות)', { n: rows[ri].length })) : null),
-      custom ? h('button', { class: 'btn labeled ghost-line', onclick: go(() => this.layChange(l => { l.per = 4; l.brk = {}; })) }, t('איפוס הפריסה: ארבע תיבות בשורה')) : null);
-    sh = sheet(t('תיבה {m}', { m: mi + 1 }), body);
-  }
-
   // ---------------------------------------------------------------- the little menu over a chord
   closePop() { if (this.pop) { this.pop.remove(); this.pop = null; } }
   popFor(ed) {
