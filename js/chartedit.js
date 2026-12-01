@@ -35,11 +35,18 @@ export function msQuality(q) {
     .replace(/^-/, 'm').replace(/^\+/, 'aug').replace(/Δ(\d*)/, (x, d) => 'maj' + (d || '7'));
 }
 
+const PEN = 'inkPenOnly';
+
 export class ChartWriter {
   constructor(eng) {
     this.e = eng; this.v = eng.v; this.strokes = []; this.cur = null; this.timer = 0; this.undo = [];
   }
   get edits() { return this.e.edits; }
+
+  // Apple Pencil only: once a pen has written on this device, a hand resting on the screen is not ink.
+  // '1' pen only (set by itself the first time a pen writes), '0' the player chose fingers too, unset: not known yet
+  get penOnly() { try { return localStorage.getItem(PEN) === '1'; } catch { return false; } }
+  setPen(v) { try { localStorage.setItem(PEN, v ? '1' : '0'); } catch { /* private: only for now */ } this.renderDock(); }
 
   start() {
     setOwnSamples(loadSamples());
@@ -73,6 +80,9 @@ export class ChartWriter {
     this.dock.replaceChildren(...[
       h('button', { class: 'btn labeled', onclick: () => this.cancel() }, t('ביטול')),
       h('button', { class: 'btn ghost', disabled: !this.undo.length, title: t('ביטול הפעולה האחרונה'), onclick: () => this.back() }, '↶'),
+      h('button', { class: 'btn ghost cc-pen' + (this.penOnly ? ' on' : ''), 'aria-pressed': String(this.penOnly),
+        title: this.penOnly ? t('כותבים רק ב-Apple Pencil: היד על המסך לא נחשבת. נגיעה: לכתוב גם באצבע') : t('כותבים גם באצבע. נגיעה: רק Apple Pencil'),
+        onclick: () => this.setPen(!this.penOnly) }, this.penOnly ? t('עט בלבד') : t('גם אצבע')),
       h('span', { class: 'cc-dock-hint' }, n ? (n === 1 ? t('שינוי אחד') : t('{n} שינויים', { n })) : t('כתבו אקורד בתוך תיבה')),
       this.e.pages.length > 1 ? h('button', { class: 'btn ghost', title: t('עמוד קודם'), onclick: () => this.turn(-1) }, '‹') : null,
       this.e.pages.length > 1 ? h('button', { class: 'btn ghost', title: t('עמוד הבא'), onclick: () => this.turn(1) }, '›') : null,
@@ -83,19 +93,29 @@ export class ChartWriter {
   // ---------------------------------------------------------------- ink
   pt(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, t: e.timeStamp }; }
   down(e) {
-    if (!e.isPrimary) return;
+    if (e.pointerType === 'pen') {
+      // the first time a pen writes here: from now on pen only. Anything the hand drew before it is gone
+      let known = null; try { known = localStorage.getItem(PEN); } catch { /* */ }
+      if (known == null) this.setPen(true);
+      if (this.penOnly) {
+        this.strokes = this.strokes.filter(x => x.pen);
+        if (this.cur && !this.cur.pen) this.cur = null;
+      }
+    } else if (this.penOnly) return;
+    if (!e.isPrimary || this.cur) return;
     clearTimeout(this.timer); this.closePop();
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* (no capture for this pointer: fine) */ }
-    this.cur = [this.pt(e)]; this.strokes.push(this.cur); this.paint();
+    this.cur = [this.pt(e)]; this.cur.pen = e.pointerType === 'pen'; this.cur.id = e.pointerId;
+    this.strokes.push(this.cur); this.paint();
   }
   move(e) {
-    if (!this.cur || !e.isPrimary) return;
+    if (!this.cur || e.pointerId !== this.cur.id) return;
     const co = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const x of (co.length ? co : [e])) this.cur.push(this.pt(x));
     this.paint();
   }
   up(e) {
-    if (!this.cur) return;
+    if (!this.cur || e.pointerId !== this.cur.id) return;
     const s = this.cur; this.cur = null;
     const len = s.reduce((a, p, i) => a + (i ? Math.hypot(p.x - s[i - 1].x, p.y - s[i - 1].y) : 0), 0);
     // a tap, not a stroke: on a chord, its menu
