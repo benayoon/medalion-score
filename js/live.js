@@ -184,6 +184,9 @@ export class LiveEngine {
     return xmlToEditable(this.xml, { title: s.title, composer: s.composer, score, part: name => parts.get(nameKey(name)) || null });
   }
 
+  // keyboards with the treble staff alone (picked in the part list); never while editing
+  treble() { return !this.edit && !!this.v.treble; }
+
   songKey() { const s = this.v.score || {}; const v = s.version || {}; return `${s.id}:${(v.xml && v.xml.key) || ''}:${(v.mscz && v.mscz.key) || ''}:`; }
 
   // what the drawing depends on: a change here engraves again; anything else (screen size, rotation,
@@ -191,7 +194,7 @@ export class LiveEngine {
   renderKey() {
     const st = store.state.settings;
     // (while editing: the file's own key, written pitch, each edit a new drawing)
-    return JSON.stringify([this.edit ? 0 : this.v.semis, this.edit ? 'edit' : this.concert, this.selectedParts(), st.liveLyrics, st.liveAllMeasureNumbers, st.liveBigChords, this.edit ? this.edit.rev : null, this.phone(), this.readKey()]);
+    return JSON.stringify([this.edit ? 0 : this.v.semis, this.edit ? 'edit' : this.concert, this.selectedParts(), st.liveLyrics, st.liveAllMeasureNumbers, st.liveBigChords, this.edit ? this.edit.rev : null, this.phone(), this.readKey(), this.treble()]);
   }
 
   async draw() {
@@ -201,10 +204,11 @@ export class LiveEngine {
     const s = this.v.score || {};
     const sel = this.selectedParts();
     const files = await this.source(sel);
-    const all = files.some(f => /\.mss$/i.test(f.name)) ? files
+    let all = files.some(f => /\.mss$/i.test(f.name)) ? files
       : [{ name: 'score_style.mss', text: '<?xml version="1.0" encoding="UTF-8"?>\n<museScore version="4.70">\n  <Style>\n    </Style>\n  </museScore>\n' }, ...files];
     const have = await fontsOnHand();
     const edit = this.edit;
+    if (this.treble()) all = all.map(f => (/\.mscx$/i.test(f.name) ? { ...f, text: trebleOnly(f.text) } : f));
     const ph = this.phone();
     const make = fit => {
       const out = all.map(f => {
@@ -239,7 +243,7 @@ export class LiveEngine {
     // the PDF's lines are kept: when its measures don't fit a line at MuseScore's default spacing (the
     // part had its own, tighter style), the spacing is tightened step by step, and if that is not enough
     // the staff is made a little smaller, until they do
-    const sk = this.songKey() + JSON.stringify(sel);
+    const sk = this.songKey() + JSON.stringify(sel) + (this.treble() ? 'T' : '');
     this.fits = FITS;
     const steps = [{}, { density: 1.3 }, { density: 1.7 }, { density: 2.2 }, { density: 3 }];
     const sp = +((all.find(f => /\.mss$/i.test(f.name)).text.match(/<spatium>([\d.]+)</) || [])[1] || 1.75);
@@ -541,6 +545,36 @@ function setKeys(t, keys) {
 }
 // slashes (rhythm / "fill with slashes") stay on the middle line as MuseScore draws them, whatever the key,
 // transposition or concert pitch: a MusicXML brings them as notes at some pitch, which would move with it
+// A part for two hands with only its first staff (the right hand): the other staves leave the file, with the
+// brace, the bar lines drawn through both and the notes sent across; the staves after them are numbered again.
+// (.mscx text → .mscx text; a file without such a part comes back as it is)
+export function trebleOnly(text) {
+  const d = new DOMParser().parseFromString(text, 'application/xml');
+  const score = d.querySelector('museScore > Score');
+  if (!score || d.querySelector('parsererror')) return text;
+  const kids = (el, tag) => [...el.children].filter(c => c.tagName === tag);
+  const drop = new Set();
+  for (const part of kids(score, 'Part')) {
+    const st = kids(part, 'Staff');
+    if (st.length < 2) continue;
+    st.slice(1).forEach(x => { drop.add(x.getAttribute('id')); x.remove(); });
+    for (const tag of ['bracket', 'barLineSpan']) kids(st[0], tag).forEach(x => x.remove());
+    // the instrument's clefs for the staves that left
+    part.querySelectorAll('Instrument clef[staff]').forEach(c => c.remove());
+  }
+  if (!drop.size) return text;
+  const map = new Map(); let n = 0;
+  for (const body of kids(score, 'Staff')) {
+    const id = body.getAttribute('id');
+    if (drop.has(id)) { body.remove(); continue; }
+    map.set(id, String(++n)); body.setAttribute('id', String(n));
+    // a chord written on this staff and drawn on the one that left
+    body.querySelectorAll('Chord > move, Rest > move').forEach(x => x.remove());
+  }
+  for (const part of kids(score, 'Part')) for (const st of kids(part, 'Staff')) { const k = map.get(st.getAttribute('id')); if (k) st.setAttribute('id', k); }
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(d);
+}
+
 function fixSlashes(t) {
   return t.replace(/<Note>((?:(?!<\/Note>)[\s\S])*?<head>slash<\/head>(?:(?!<\/Note>)[\s\S])*?)<\/Note>/g,
     (m, b) => /<fixed>/.test(b) ? m : `<Note>${b}<fixed>1</fixed>\n          <fixedLine>4</fixedLine>\n          </Note>`);

@@ -39,6 +39,9 @@ export async function openViewer(opts) {
   await current.init();
 }
 
+// a part for two hands, by its name (where the staves aren't known: the PDF page)
+const KEYS_RE = /piano|keys|keyboard|rhodes|wurli|organ|synth|clav|harp|קלידים|פסנתר|אורגן|רודס/i;
+
 class Viewer {
   constructor({ scoreId, setlistId = null, index = 0, perform = false, onClose }) {
     this.setlist = setlistId ? store.state.setlists.find(s => s.id === setlistId) : null;
@@ -71,7 +74,11 @@ class Viewer {
     const s = this.score;
     return s ? partFor(s, this.item) : '';
   }
-  set partName(v) { if (this.pinPart != null) this.pinPart = v; if (this.item) { this.item.part = v; store.save('setlists'); } else store.updateMeta(this.scoreId, { part: v }); }
+  set partName(v) { if (this.pinPart != null) this.pinPart = v; if (this.item) { this.item.part = v; this.item.treble = false; store.save('setlists'); } else store.updateMeta(this.scoreId, { part: v, treble: false }); }
+  // a keyboard part with only its treble staff (the right hand): for the player who reads the tune and the chords.
+  // Kept with the part picked (in the setlist's song, or the song itself); picking any part turns it off
+  get treble() { const it = this.item; return !!(it && it.part != null ? it.treble : this.meta.treble); }
+  set treble(v) { if (this.item && this.item.part != null) { this.item.treble = !!v; store.save('setlists'); } else store.updateMeta(this.scoreId, { treble: !!v }); }
   get tempo() { const it = this.item; return (it && it.tempo) || this.score.tempo || 100; }
 
   // ---------------------------------------------------------------- lifecycle
@@ -389,7 +396,7 @@ class Viewer {
           : segmented([{ value: 'page', label: t('דף') }, { value: 'live', label: t('חי') }, ...(this.chords ? [{ value: 'chords', label: t('אקורדים') }] : [])], this.mode, m => this.setMode(m, { chosen: true })),
         guest ? (keyLabel ? h('span', { class: 'vt-text static' }, keyLabel) : null) : h('button', { class: 'vt-text', onclick: () => this.keySheet(), title: t('טון') },
           h('span', {}, keyLabel || t('טון')), this.semis ? h('small', {}, semisLabel(this.semis)) : null),
-        (guest ? parts.length > 1 : parts.length || this.mode === 'live' || this.mode === 'chords') ? h('button', { class: 'vt-text vt-part', onclick: () => this.partSheet(), title: t('פרט') }, ...(this.partName || '').split(' + ').map(n => instIcon(n, { score: true })), h('span', { dir: 'auto' }, this.partName || t('פרטיטורה')), this.mode !== 'page' && this.engine && this.engine.readKey && this.engine.readKey() ? h('small', { class: 'vt-readkey' }, t('ב-{key}', { key: readKeyLabel(this.engine.readKey()) })) : null) : null,
+        (guest ? parts.length > 1 : parts.length || this.mode === 'live' || this.mode === 'chords') ? h('button', { class: 'vt-text vt-part', onclick: () => this.partSheet(), title: t('פרט') }, ...(this.partName || '').split(' + ').map(n => instIcon(n, { score: true })), h('span', { dir: 'auto' }, this.partName || t('פרטיטורה')), this.treble && this.mode === 'live' ? h('small', { class: 'vt-readkey' }, t('מפתח סול')) : null, this.mode !== 'page' && this.engine && this.engine.readKey && this.engine.readKey() ? h('small', { class: 'vt-readkey' }, t('ב-{key}', { key: readKeyLabel(this.engine.readKey()) })) : null) : null,
         this.mode === 'page' && !guest ? btn('pen', t('עיפרון'), () => this.startPencil(), 'ghost') : null,
         this.mode === 'chords' && !guest ? btn('pen', t('כתיבת אקורדים'), () => this.engine && this.engine.startWrite && this.engine.startWrite(), 'ghost') : null,
         fullscreenButton(),
@@ -513,14 +520,19 @@ class Viewer {
   partSheet() {
     const s = this.score;
     const parts = this.mode !== 'page' ? (this.engine.partList ? this.engine.partList() : []) : s.version.parts.map(p => p.name);
-    const cur = this.partName;
+    const cur = this.partName; const tre = this.treble && this.mode === 'live';
+    // keyboards (two staves): also with the treble staff alone. Live mode knows the staves; on the PDF page, by name
+    const two = this.mode === 'live' && this.engine.parts ? new Set(this.engine.parts.filter(p => p.staves > 1).map(p => p.name))
+      : new Set(this.mode === 'page' && s.hasXml && !store.state.guest ? parts.filter(n => KEYS_RE.test(n)) : []);
     const list = h('div', { class: 'list' },
       h('button', { class: 'li' + (!cur ? ' on' : ''), onclick: () => pick('') }, withInst('', t('פרטיטורה מלאה'), { score: true })),
-      ...parts.map(n => h('button', { class: 'li' + (n === cur ? ' on' : ''), dir: 'auto', onclick: () => pick(n) }, withInst(n))));
+      ...parts.flatMap(n => [
+        h('button', { class: 'li' + (n === cur && !tre ? ' on' : ''), dir: 'auto', onclick: () => pick(n) }, withInst(n)),
+        two.has(n) ? h('button', { class: 'li sub' + (n === cur && tre ? ' on' : ''), dir: 'auto', onclick: () => pick(n, true) }, withInst(n, t('{name}: מפתח סול בלבד', { name: n }))) : null]));
     const extra = this.mode === 'live' && this.engine.comboPicker ? this.engine.comboPicker(() => sh.close()) : null;
     const sh = sheet(t('פרט'), h('div', {}, list, extra,
       h('p', { class: 'hint' }, t('פרט ברירת המחדל נבחר לפי הכלי שלך בהגדרות.'))));
-    const pick = n => { sh.close(); this.partName = n; this.setMode(this.mode); };
+    const pick = (n, treble = false) => { sh.close(); this.partName = n; if (treble) this.treble = true; this.setMode(treble ? 'live' : this.mode); };
   }
   metroSheet() {
     const bpm = h('input', { type: 'number', class: 'input', value: this.metro.bpm, min: 20, max: 320, inputmode: 'numeric' });

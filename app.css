@@ -567,6 +567,7 @@ svg.medit .mbox.on { fill: rgba(31, 95, 209, .16); stroke: #1f5fd1; stroke-width
 .inst-pick .ic svg { width: 26px; height: 26px; }
 .inst-pick.on { background: var(--ink); border-color: var(--ink); color: #fff; }
 .li .ic.inst + b { margin-inline-start: 2px; }
+.li.sub { padding-inline-start: 34px; min-height: 44px; font-size: .94em; }
 
 /* ---------------------------------------------------------------- a phone (narrower than any iPad) */
 @media (max-width: 600px) {

@@ -547,6 +547,8 @@ export default {
   "מנגנים או שרים צליל אחרי צליל: כל צליל נכתב באורך שנבחר": "Play or sing note by note: each one is written with the chosen length",
   "{n} שינויים": "{n} changes",
   "שינוי אחד": "1 change",
+  "מפתח סול": "treble",
+  "{name}: מפתח סול בלבד": "{name}: treble staff only",
   "כותבים רק ב-Apple Pencil: היד על המסך לא נחשבת. נגיעה: לכתוב גם באצבע": "Apple Pencil only: a hand on the screen is ignored. Tap to write with a finger too",
   "כותבים גם באצבע. נגיעה: רק Apple Pencil": "Fingers write too. Tap for Apple Pencil only",
   "עט בלבד": "Pencil only",

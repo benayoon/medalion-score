@@ -1,7 +1,7 @@
 // Service worker: the whole app is cached so it opens on stage with no internet.
 // MuseScore (vendor/webmscore, ~22 MB) is cached the first time it is fetched (the app fetches it early).
 // Songs themselves live in IndexedDB, not here.
-const VERSION = 'v31';
+const VERSION = 'v32';
 const SHELL = 'ms-shell-' + VERSION;
 const VENDOR = 'ms-vendor-v2';
 
