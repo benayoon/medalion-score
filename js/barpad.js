@@ -200,19 +200,21 @@ class BarPad {
     } else {
       // Live: the staff that was tapped, among the staves on screen (the parts shown; top staves only when
       // the keyboard is shown with its treble staff alone)
-      const names = pn ? pn.split(' + ').map(nk) : null;
+      // (the parts by their place in the song, as Live itself knows them: a part's name in the file can differ)
+      const sel = this.e.selectedParts ? this.e.selectedParts() : null;
       let shown = [];
-      for (const p of d.main.parts) {
-        const name = nk((p.querySelector(':scope > trackName') || {}).textContent || '');
-        if (names && !names.includes(name)) continue;
+      (this.e.parts || []).forEach((ep, i) => {
+        if (sel && !sel.includes(ep.id)) return;
+        const p = d.main.parts[i]; if (!p) return;
         const ids = [...p.children].filter(x => x.tagName === 'Staff').map(x => d.main.ids.get(x));
         shown.push(...(this.v.treble ? ids.slice(0, 1) : ids));
-      }
+      });
       if (!shown.length) shown = d.staves().map(x => x.id);
       // (staves hidden on that line because they are empty: fewer on screen than in the file, the top one is taken)
       this.staff = shown.length === this.hit0.nStaves ? shown[this.hit0.staff] || shown[0] : shown[0];
     }
     const info = d.staves().find(x => x.id === this.staff) || {};
+    this.label = info.label || '';
     if (info.drums) throw new Error(t('כתיבה ביד עוד לא עובדת בתופים'));
     const ev = d.events(this.staff, this.mi, 0);
     if (!ev) throw new Error(t('התיבה לא נמצאה בקובץ'));
@@ -382,6 +384,9 @@ class BarPad {
         });
         a = d.enter(a, { type: it.type, dots: it.dots, notes, rest: it.rest });
       }
+      // (never a silent miss: what was written must be in the bar now)
+      const wrote = d.events(st, m, 0).events.filter(x => !x.rest).length;
+      if (this.items.some(x => !x.rest) && !wrote) throw new Error(t('התווים לא נכתבו לתיבה'));
       const starts = d.events(st, m, 0).events.filter(x => !x.grace).map(x => x.tick);
       const used = new Set();
       for (const ch of chords) {
@@ -391,7 +396,7 @@ class BarPad {
       }
       const { saveEdited } = await import('./importer.js');
       const res = await saveEdited(this.v.scoreId, d.save(), d.ops ? d.ops.slice() : []);
-      toast(res.status === 'same' ? t('אין שינוי בקובץ') : t('נשמר: גרסה {v}', { v: this.v.score.version.v }));
+      toast(res.status === 'same' ? t('אין שינוי בקובץ') : t('נשמר ב"{staff}", תיבה {m}: גרסה {v}', { staff: this.label || '', m: m + 1, v: this.v.score.version.v }), 4000);
       const mode = this.mode; const v = this.v;
       this.close();
       if (mode === 'chords') store.updateMeta(v.scoreId, { view: 'chords' });   // back to the view the bar was opened from

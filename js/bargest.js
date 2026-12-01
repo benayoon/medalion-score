@@ -33,7 +33,7 @@ export class BarGestures {
     if (this.sel) this.select(null);
     if (!hit) return;
     this.sx = e.clientX; this.sy = e.clientY;
-    this.timer = setTimeout(() => { this.timer = 0; if (!this.ok()) return; this.fired = true; this.anchor = hit.m; this.select([hit.m, hit.m]); if (this.first) { clearTimeout(this.first.timer); this.first = null; } }, HOLD);
+    this.timer = setTimeout(() => { this.timer = 0; if (!this.ok()) return; if (hit.mm) { this.hit = null; this.openBars(); return; } this.fired = true; this.anchor = hit.m; this.select([hit.m, hit.m]); if (this.first) { clearTimeout(this.first.timer); this.first = null; } }, HOLD);
   }
   move(e) {
     if (this.timer && Math.hypot(e.clientX - this.sx, e.clientY - this.sy) > 10) this.off();
@@ -50,10 +50,17 @@ export class BarGestures {
     const hit = this.hit;
     if (this.clip) { this.paste(hit.m); return true; }
     const f = this.first;
-    if (f && Date.now() - f.t < DOUBLE && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 32) { clearTimeout(f.timer); this.first = null; this.openPad(hit); return true; }
+    if (f && Date.now() - f.t < DOUBLE && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 32) { clearTimeout(f.timer); this.first = null; if (hit.mm) this.openBars(); else this.openPad(hit); return true; }
     if (f) { clearTimeout(f.timer); f.act(); }
     this.first = { t: Date.now(), x: e.clientX, y: e.clientY, act, timer: setTimeout(() => { this.first = null; act(); }, WAIT) };
     return true;
+  }
+  // a multi-measure rest was touched: the song's long rests open into bars, so the bar meant can be picked
+  async openBars() {
+    const v = this.v;
+    store.updateMeta(v.scoreId, { openBars: true });
+    toast(t('השתיקות הארוכות נפתחו לתיבות. עכשיו אפשר לבחור תיבה'), 4500);
+    await v.setMode('live');
   }
   select(r) { this.sel = r; const e = this.v.engine; if (e && e.markSel) e.markSel(r); }
   async openPad(hit) {

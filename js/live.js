@@ -195,7 +195,7 @@ export class LiveEngine {
   renderKey() {
     const st = store.state.settings;
     // (while editing: the file's own key, written pitch, each edit a new drawing)
-    return JSON.stringify([this.edit ? 0 : this.v.semis, this.edit ? 'edit' : this.concert, this.selectedParts(), st.liveLyrics, st.liveAllMeasureNumbers, st.liveBigChords, this.edit ? this.edit.rev : null, this.phone(), this.readKey(), this.treble()]);
+    return JSON.stringify([this.edit ? 0 : this.v.semis, this.edit ? 'edit' : this.concert, this.selectedParts(), st.liveLyrics, st.liveAllMeasureNumbers, st.liveBigChords, this.edit ? this.edit.rev : null, this.phone(), this.readKey(), this.treble(), !!this.v.meta.openBars]);
   }
 
   async draw() {
@@ -225,6 +225,8 @@ export class LiveEngine {
         } else {
           t = setStyle(t, 'concertPitch', this.concert && !edit ? 1 : 0);
           if (files.mmRests) t = setStyle(t, 'createMultiMeasureRests', 1);
+          // a song being written in: every bar on its own, so each can be touched (kept with the song)
+          if (this.v.meta.openBars && !edit) t = setStyle(t, 'createMultiMeasureRests', 0);
           // editing: every measure and every staff drawn, so each can be tapped
           if (edit) { t = setStyle(t, 'createMultiMeasureRests', 0); t = setStyle(t, 'hideEmptyStaves', 0); }
           // one part, as in its PDF: no "Piano / Pno." in front of every line
@@ -390,7 +392,9 @@ export class LiveEngine {
       const lines = systemStaves(pageStaves(svg), b).sort((p, q) => p.top - q.top);
       let staff = 0, bd = Infinity;
       lines.forEach((s, i) => { const d = Math.abs((s.top + s.bottom) / 2 - py); if (d < bd) { bd = d; staff = i; } });
-      return { m: b.m, page, staff, nStaves: lines.length };
+      // a multi-measure rest is one box for all its bars: which bar was meant can't be told (mm: how many)
+      const mm = this.boxes.filter(q => q.page === page && q.x === b.x && q.y === b.y && q.w === b.w).length;
+      return { m: b.m, page, staff, nStaves: lines.length, mm: mm > 1 ? mm : 0 };
     }
     return null;
   }
@@ -464,6 +468,7 @@ export class LiveEngine {
       toggle(t('אקורדים מוגדלים'), st.liveBigChords, v => { store.setSetting('liveBigChords', v); rer(); }),
       toggle(t('הצגת מילים'), st.liveLyrics, v => { store.setSetting('liveLyrics', v); rer(); }),
       toggle(t('מספר בכל תיבה'), st.liveAllMeasureNumbers, v => { store.setSetting('liveAllMeasureNumbers', v); rer(); }),
+      toggle(t('שתיקות ארוכות כתיבה אחת'), !this.v.meta.openBars, v => { store.updateMeta(this.v.scoreId, { openBars: !v }); rer(); }),
       toggle(t('צליל קונצרט (בלי כלים מעתיקים)'), this.concert, v => { this.concert = v; store.updateMeta(this.v.scoreId, { concert: v }); rer(); }),
       h('p', { class: 'hint' }, t('במצב חי הסקסופון והחצוצרה רואים את הפרט שלהם ב-E♭/B♭ אוטומטית, אלא אם בוחרים צליל קונצרט.')),
     ];
