@@ -217,14 +217,17 @@ const sounding = (m, held) => (m.chords.length ? m.chords : held ? [{ ...held[he
 // the line between two bars (l: the bar on its left, r: on its right; end: the end of a line):
 // a repeat is a curly bracket with two dots, as in a lead sheet
 const BRACE = '<svg viewBox="0 0 14 100" preserveAspectRatio="none" aria-hidden="true"><path d="M12 2C5 3 7 20 6 34S3 46 1 50c2 4 4 6 5 16s-1 31 6 32" fill="none" stroke="currentColor" stroke-width="2.2" vector-effect="non-scaling-stroke"/></svg>';
-function barline(l, r, end = false) {
+function lineKind(l, r, end = false) {
   const close = l && l.repEnd; const open = !end && r && r.repStart;
-  let kind = 'bar';
-  if (open && close) kind = 'rboth';
-  else if (open) kind = 'ropen';
-  else if (close) kind = 'rclose';
-  else if (l && l.final) kind = 'fin';
-  else if ((l && l.dblR) || (r && r.dblL) || (r && r.rehearsal && l)) kind = 'dbl';
+  if (open && close) return 'rboth';
+  if (open) return 'ropen';
+  if (close) return 'rclose';
+  if (l && l.final) return 'fin';
+  if ((l && l.dblR) || (r && r.dblL) || (r && r.rehearsal && l)) return 'dbl';
+  return 'bar';
+}
+function barline(l, r, end = false) {
+  const kind = lineKind(l, r, end);
   const el = h('span', { class: 'cc-bl ' + kind + (end ? ' end' : '') });
   if (kind === 'rclose' || kind === 'rboth') el.append(h('span', { class: 'dots' }), h('span', { class: 'br close', html: BRACE }));
   if (kind === 'ropen' || kind === 'rboth') el.append(h('span', { class: 'br open', html: BRACE }), h('span', { class: 'dots' }));
@@ -308,6 +311,32 @@ export class ChartEngine {
     }
     if (row.length) rows.push(row);
     return rows;
+  }
+
+  // the chart as plain data, to draw it somewhere else (the PDF that is shared): the lines of bars as on
+  // screen, each bar with its lines, marks and chords spelled in the key and for the part shown
+  model() {
+    const c = this.chart;
+    const shift = this.v.semis + this.readShift() + (c.toConcert || 0);
+    this.shift = ((shift % 12) + 12) % 12;
+    this.fifths = c.fifths != null ? transposeFifths(c.fifths, shift - (c.toConcert || 0)) : (this.shift ? -1 : 0);
+    const mf = this.fifths + 3 > 7 ? this.fifths + 3 - 12 : this.fifths + 3;
+    const sp = (st, al) => spell(st, al, this.shift, this.fifths);
+    let held = null;
+    const rows = this.buildRows().map(ms => ms.map((m, k) => {
+      const chords = sounding(m, held);
+      const same = !!chords && !!held && held.length === chords.length
+        && chords.every((x, j) => { const q = held[j]; return Math.abs(q.at - x.at) < 1e-6 && !!q.nc === !!x.nc && q.step === x.step && q.alter === x.alter && q.q === x.q && JSON.stringify(q.bass) === JSON.stringify(x.bass); });
+      held = chords;
+      return {
+        i: m.i, rehearsal: m.rehearsal || '', ending: m.ending || '', time: m.time && m.i > 0 ? m.time : null, beats: m.beats, beatType: m.beatType,
+        segno: !!m.segno, coda: !!m.coda, words: m.words || [], times: m.repEnd && m.times > 2 ? m.times : 0,
+        left: lineKind(ms[k - 1], m), right: k === ms.length - 1 ? lineKind(m, null, true) : null,
+        simile: same && !m.ending && !m.rehearsal,
+        chords: (chords || []).map(x => { if (x.nc) return { at: x.at, nc: true }; const [lo, hi] = splitQ(x.q || ''); return { at: x.at, root: sp(x.step, x.alter), lo, hi: jazzHi(hi), bass: x.bass ? sp(x.bass.step, x.bass.alter) : '' }; }),
+      };
+    }));
+    return { rows, per: this.lay.per, key: c.fifths != null ? (c.minor ? keyName(mf) + 'm' : keyName(this.fifths)) : '' };
   }
 
   layout() {

@@ -580,7 +580,8 @@ class Viewer {
   shareSheet() {
     const s = this.score; const ver = s.version;
     const names = this.mode !== 'page' && this.engine && this.engine.partList ? this.engine.partList() : ver.parts.map(p => p.name);
-    const has = { pdf: !!(ver.score || ver.parts.length), xml: !!ver.xml, mscz: !!ver.mscz, medalioz: true };
+    const CHART = '\u0000chart';
+    const has = { pdf: !!(ver.score || ver.parts.length || s.hasXml), xml: !!ver.xml, mscz: !!ver.mscz, medalioz: true };
     let fmt = has.pdf ? 'pdf' : has.xml ? 'xml' : 'medalioz';
     const picked = new Set([this.partName && !this.partName.includes(' + ') && names.includes(this.partName) ? this.partName : '']);
     const safe = x => String(x || 'song').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'song';
@@ -590,16 +591,20 @@ class Viewer {
       const row = (key, label) => {
         const cb = h('input', { type: 'checkbox', class: 'switch' }); cb.checked = picked.has(key); cb.disabled = !per;
         cb.onchange = () => { cb.checked ? picked.add(key) : picked.delete(key); go.disabled = per && !picked.size; };
-        return h('label', { class: 'field toggle' + (per ? '' : ' off') }, key ? withInst(key) : withInst('', label, { score: true }), cb);
+        return h('label', { class: 'field toggle' + (per ? '' : ' off') }, key && key !== CHART ? withInst(key) : withInst('', label, { score: true }), cb);
       };
       // (a PDF only of what MuseScore exported; the MusicXML has no "full score" apart from all its parts)
       const rows = [];
-      if (fmt !== 'pdf' || ver.score || !ver.parts.length) rows.push(row('', t('פרטיטורה מלאה')));
+      if (fmt !== 'pdf' ? true : !!ver.score) rows.push(row('', t('פרטיטורה מלאה')));
       for (const n of (fmt === 'pdf' ? ver.parts.map(p => p.name) : names)) rows.push(row(n));
+      // the chord chart alone, as a PDF made here (the key, part and layout it is shown with)
+      if (fmt === 'pdf' && s.hasXml) rows.push(row(CHART, t('צ׳ארט אקורדים בלבד')));
       list.replaceChildren(...rows);
       note.textContent = fmt === 'mscz' ? t('קובץ MuseScore אחד שמכיל את הפרטיטורה ואת כל הפרטים.') : fmt === 'medalioz' ? t('קובץ לאפליקציה הזאת: השיר כולו, עם כל הקבצים שלו.')
         : fmt === 'xml' ? t('קובץ MusicXML אחד עם הפרטים שנבחרו.') : this.semis ? t('PDF לכל פרט שנבחר, בטון המוצג אם MuseScore ייצא אותו.') : t('PDF לכל פרט שנבחר.');
-      go.disabled = per && !picked.size;
+      // (what is picked and has no row in this format is not shared)
+      const shown = new Set([...list.querySelectorAll('input')].map((cb, i) => (cb.checked ? i : -1)).filter(i => i >= 0));
+      go.disabled = per && !shown.size;
     };
     const seg = segmented([{ value: 'pdf', label: 'PDF' }, { value: 'xml', label: 'MusicXML' }, { value: 'mscz', label: 'MuseScore' }, { value: 'medalioz', label: 'Medalioz' }].filter(o => has[o.value]), fmt, v => { fmt = v; draw(); });
     const sh = sheet(t('שיתוף "{title}"', { title: s.title }), h('div', { class: 'cc-barmenu' }, h('div', { class: 'field' }, h('span', {}, t('פורמט')), seg), h('h4', {}, t('מה לשתף')), list, note, go));
@@ -609,8 +614,16 @@ class Viewer {
       try {
         const files = []; const title = safe(s.title);
         if (fmt === 'pdf') {
+          // shown in another key: the PDFs in that key (MuseScore engraves them here when there are none yet)
+          let set = ver;
+          if (this.semis) {
+            if (ver.mscz) { toast(t('MuseScore כותב את ה-PDF בטון המוצג…'), 60000); const { engraveKey } = await import('./importer.js'); await engraveKey(this.scoreId, this.semis, { quiet: true }); }
+            set = (store.scoreById(this.scoreId).version.transposed || {})[this.semis] || null;
+            if (!set) throw new Error(t('אין PDF בטון המוצג (לשיר אין קובץ MuseScore). אפשר לשתף בטון המקורי, או את צ׳ארט האקורדים'));
+          }
           for (const key of picked) {
-            const ref = key ? store.pdfRef(s, key, this.semis) : ((this.semis && (ver.transposed || {})[this.semis]) || ver).score;
+            if (key === CHART) { const { chartPdf } = await import('./chartpdf.js'); files.push(new File([await chartPdf(this)], `${title} - ${safe(t('אקורדים'))}.pdf`, { type: 'application/pdf' })); continue; }
+            const ref = key ? set.parts.find(p => p.name === key) : set.score;
             if (!ref || !ref.pdfKey) continue;
             files.push(new File([await store.blobBuffer(ref.pdfKey)], (key ? `${title} - ${safe(key)}` : title) + '.pdf', { type: 'application/pdf' }));
           }

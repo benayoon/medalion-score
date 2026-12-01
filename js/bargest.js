@@ -117,6 +117,7 @@ export class BarGestures {
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn labeled', onclick: go(() => this.slashes(m0, m1)) }, t('מילוי בסלאשים')),
         h('button', { class: 'btn labeled', onclick: go(() => this.lock(m0, m1)) }, t('נעילה בשורה אחת')),
+        h('button', { class: 'btn labeled', onclick: go(() => this.repeat(m0, m1)) }, t('סימני חזרה')),
         h('button', { class: 'btn labeled', onclick: go(() => { this.clip = { m0, m1 }; this.select(null); toast(t('הועתק. געו בתיבה שממנה להדביק'), 5000); }) }, t('העתקה'))),
       h('h4', {}, t('טרנספוזיציה')),
       h('div', { class: 'chips', dir: 'ltr' },
@@ -187,6 +188,18 @@ export class BarGestures {
         }
         // the chord symbols over these bars, wherever they are written
         if (iv) for (const s of all) for (let m = m0; m <= m1; m++) for (const c of d.chordSymbols(s.id, m)) d.setChordSymbol(s.id, m, c.tick, shiftChord(c.text, semis));
+      });
+    });
+  }
+  // repeat signs around the bars: one at the start of the first, one at the end of the last (in the score and
+  // in every part). Both there already: they are taken away
+  repeat(m0, m1) {
+    return this.edit(d => {
+      const a = d.repeats(m0).start, b = !!d.repeats(m1).end;
+      d.batch(() => {
+        if (a && b) { d.toggleRepeat(m0, 'start'); d.toggleRepeat(m1, 'end'); return; }
+        if (!a) d.toggleRepeat(m0, 'start');
+        if (!b) d.toggleRepeat(m1, 'end');
       });
     });
   }

@@ -405,6 +405,21 @@ export async function replacePdfs(scoreId, { score, parts }) {
 // one key of a song, engraved by MuseScore on the iPad from the song's .mscz
 const inFlight = new Map();
 export const canEngrave = score => !!(score && score.version && score.version.mscz);
+// PDFs this app engraved in another key before it wrote the key signature of a song in C (v38 and before) have
+// no key signature. They are told by their mark (sig) and made again: when the key is asked for, and once for
+// all of them a little after the app opens.
+const KEYED = 'k';
+const staleKey = set => !!set && /@-?\d+$/.test(set.sig || '');
+export async function dropStaleKeys() {
+  let n = 0;
+  for (const song of store.state.local) for (const v of song.versions || []) for (const [semis, set] of Object.entries(v.transposed || {})) {
+    if (!staleKey(set) || !v.mscz) continue;
+    for (const k of [set.score && set.score.pdfKey, ...(set.parts || []).map(p => p.pdfKey)].filter(Boolean)) await db.delBlob(k);
+    delete v.transposed[semis]; n++;
+  }
+  if (n) store.save('local');
+  return n;
+}
 export function engraveKey(scoreId, semis, { quiet = false } = {}) {
   const k = scoreId + ':' + semis;
   if (inFlight.has(k)) return inFlight.get(k);
@@ -412,11 +427,11 @@ export function engraveKey(scoreId, semis, { quiet = false } = {}) {
     const song = store.state.local.find(s => s.id === scoreId);
     const version = song && (store.scoreById(scoreId) || {}).version;
     if (!version || !version.mscz || !semis) return false;
-    if ((version.transposed || {})[semis]) return true;
+    if ((version.transposed || {})[semis] && !staleKey(version.transposed[semis])) return true;
     const buf = await store.blobBuffer(version.mscz.key);
     const r = await engraveMscz(buf, semis, { onStep: quiet ? null : (i, n) => toast(t('MuseScore כותב בטון החדש{step}…', { step: n > 1 ? ` (${i}/${n})` : '' }), 2500) });
     const kg = engraved(song.fileName || song.title, r);
-    kg.sig = `${version.sig}@${semis}`;
+    kg.sig = `${version.sig}@${semis}${KEYED}`;
     await attachKey(song, version, semis, kg);
     // a song imported before lengths were kept gets its exact one here (a key change does not change it)
     if (r.score.duration && !(version.dur && version.dur.exact)) version.dur = { s: r.score.duration, exact: true };
@@ -431,6 +446,7 @@ export function engraveKey(scoreId, semis, { quiet = false } = {}) {
 // every key a song is played in (setlists, its own setting) that has no PDF yet, engraved in the background
 export async function prepareKeys(onlyId = null) {
   if (store.state.performing) return;   // during a show the iPad does only what the show needs
+  if (!onlyId) await dropStaleKeys();
   const { wantedKeys } = await import('./setlists.js');
   for (const w of wantedKeys({ missingOnly: true, withIds: true })) {
     if (onlyId && w.id !== onlyId) continue;

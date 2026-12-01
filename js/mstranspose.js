@@ -49,6 +49,23 @@ export function transposeKey(key, iv) {
 }
 
 // oct: whole octaves more (only the notes move; for reading a part in another instrument's key)
+// A song in C major (or A minor) has no key signature in its file at all, so there was nothing to move and the
+// song came out in the new key with no signature, every sharp and flat beside its note. Such a staff gets the
+// signature of C at its start (in its first measure, before the time signature); the pass below moves it to
+// the new key like any other. (written: a transposing instrument, which also has a written key)
+function withKey(chunk, written, semis) {
+  if (!(semis % 12)) return chunk;
+  const m0 = chunk.search(/<Measure[\s>]/); if (m0 < 0) return chunk;
+  const end = chunk.indexOf('</Measure>', m0); if (end < 0) return chunk;
+  const first = chunk.slice(m0, end);
+  if (/<KeySig>/.test(first)) return chunk;
+  const v = first.indexOf('<voice>'); if (v < 0) return chunk;
+  const key = '<KeySig>\n<concertKey>0</concertKey>\n' + (written ? '<actualKey>0</actualKey>\n' : '') + '</KeySig>\n';
+  const ts = first.search(/<TimeSig>|<Chord>|<Rest>/);
+  const at = m0 + (ts > v ? ts : v + '<voice>'.length);
+  return chunk.slice(0, at) + key + chunk.slice(at);
+}
+
 export function transposeMscx(text, semis, oct = 0) {
   if (!semis && !oct) return text;
   const iv = interval(semis);
@@ -56,8 +73,9 @@ export function transposeMscx(text, semis, oct = 0) {
   // staves of drum parts keep their notes
   const drumStaves = new Set();
   const writtenIv = new Map(); // staff id → concert→written interval of its instrument
+  let nth = 0;   // (newer files give the staves of a part no number: they are counted, in order)
   for (const p of text.matchAll(/<Part\b[\s\S]*?<\/Part>/g)) {
-    const ids = [...p[0].matchAll(/<Staff id="(\d+)"/g)].map(m => m[1]);
+    const ids = [...p[0].matchAll(/<Staff(?:\s+id="(\d+)")?>/g)].map(m => { nth++; return m[1] || String(nth); });
     if (/<Drumset>|<useDrumset>1<\/useDrumset>/.test(p[0])) ids.forEach(i => drumStaves.add(i));
     const d = +((p[0].match(/<transposeDiatonic>(-?\d+)</) || [])[1] || 0);
     const c = +((p[0].match(/<transposeChromatic>(-?\d+)</) || [])[1] || 0);
@@ -68,6 +86,7 @@ export function transposeMscx(text, semis, oct = 0) {
     const id = (chunk.match(/^<Staff id="(\d+)">/) || [])[1];
     if (!id || drumStaves.has(id)) return chunk;
     const wi = writtenIv.get(id);
+    chunk = withKey(chunk, !!wi, semis);
     let concert = 0; // the concert key just read: a part's written key (actualKey) follows it
     return chunk.replace(
       /<(concertKey|actualKey)>(-?\d+)<\/\1>|<pitch>(\d+)<\/pitch>(\s*)<tpc>(-?\d+)<\/tpc>(?:(\s*)<tpc2>(-?\d+)<\/tpc2>)?|<tpc>(-?\d+)<\/tpc>|<(root|base)>(-?\d+)<\/\9>|<pitch>(\d+)<\/pitch>/g,
