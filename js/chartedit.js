@@ -56,6 +56,7 @@ export class ChartWriter {
     const l = this.v.meta.chartLayout || {};
     this.e.layoutEdit = { per: l.per || 4, brk: { ...(l.brk || {}) } };
     this.layMode = false; this.layDirty = false;
+    this.e.gone = new Set();   // bars being deleted from the song
     this.v.el.classList.add('cc-writing');
     this.canvas = h('canvas', { class: 'cc-ink' });
     this.v.stage.append(this.canvas);
@@ -80,7 +81,7 @@ export class ChartWriter {
     this.ctx = this.canvas.getContext('2d'); this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.paint();
   }
-  get changes() { return this.edits.size + this.e.marks.size + (this.layDirty ? 1 : 0); }
+  get changes() { return this.edits.size + this.e.marks.size + (this.layDirty ? 1 : 0) + this.e.gone.size; }
   renderDock() {
     const n = this.changes; const L = this.e.layoutEdit;
     this.dock.replaceChildren(...[
@@ -189,6 +190,7 @@ export class ChartWriter {
   }
   back() {
     const u = this.undo.pop(); if (!u) return;
+    if (u.gone) { for (const m of u.gone) this.e.gone.delete(m); this.e.layout(); this.renderDock(); return; }
     if (u.lay) { this.e.layoutEdit = JSON.parse(u.lay); this.layDirty = u.dirty; this.e.layout(); this.renderDock(); return; }
     if (u.mark != null) { if (u.prev === undefined) this.e.marks.delete(u.mark); else this.e.marks.set(u.mark, u.prev); this.e.layout(); this.renderDock(); return; }
     if (u[1] === undefined) this.edits.delete(u[0]); else this.edits.set(u[0], u[1]);
@@ -214,6 +216,16 @@ export class ChartWriter {
     if (text === cur) this.e.marks.delete(mi); else this.e.marks.set(mi, text);
     this.e.layout(); this.renderDock();
   }
+  // bars out of the song (on Save: from the file, in the score and every part)
+  remove(list) {
+    const left = this.e.chart.measures.length - this.e.gone.size;
+    const add = list.filter(m => !this.e.gone.has(m));
+    if (!add.length) return;
+    if (add.length >= left) return toast(t('אי אפשר למחוק את כל התיבות של השיר'));
+    this.undo.push({ gone: add });
+    for (const m of add) this.e.gone.add(m);
+    this.e.layout(); this.renderDock();
+  }
   barMenu(mi) {
     const rows = this.e.rows; const ri = rows.findIndex(r => r.some(m => m.i === mi));
     if (ri < 0) return;
@@ -233,6 +245,10 @@ export class ChartWriter {
       h('div', { class: 'row' },
         h('button', { class: 'btn labeled', onclick: go(async () => { const v = await promptBox(t('שם החלק בתיבה {m}', { m: mi + 1 }), name, 'Intro, A, Verse, Chorus, בית, פזמון'); if (v != null) this.setMark(mi, v.trim()); }) }, t('שם אחר…')),
         name ? h('button', { class: 'btn labeled danger', onclick: go(() => this.setMark(mi, '')) }, t('בלי שם')) : null),
+      h('h4', {}, t('מחיקה מהשיר')),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn labeled danger', onclick: go(() => this.remove([mi])) }, t('מחיקת התיבה')),
+        rows[ri].length > 1 ? h('button', { class: 'btn labeled danger', onclick: go(() => this.remove(rows[ri].map(m => m.i))) }, t('מחיקת השורה ({n} תיבות)', { n: rows[ri].length })) : null),
       custom ? h('button', { class: 'btn labeled ghost-line', onclick: go(() => this.layChange(l => { l.per = 4; l.brk = {}; })) }, t('איפוס הפריסה: ארבע תיבות בשורה')) : null);
     sh = sheet(t('תיבה {m}', { m: mi + 1 }), body);
   }
@@ -286,7 +302,7 @@ export class ChartWriter {
     if (this.ro) this.ro.disconnect();
     this.canvas.remove(); this.dock.remove();
     this.v.el.classList.remove('cc-writing', 'cc-laying');
-    this.e.edits = null; this.e.marks = null; this.e.layoutEdit = null; this.e.writer = null;
+    this.e.edits = null; this.e.marks = null; this.e.layoutEdit = null; this.e.gone = null; this.e.writer = null;
     this.e.show();
   }
   async cancel() {
@@ -310,14 +326,27 @@ export class ChartWriter {
   async save() {
     if (!this.changes) return this.stop();
     if (this.busy) return;
-    const layout = this.layDirty ? { per: this.e.layoutEdit.per, brk: { ...this.e.layoutEdit.brk } } : null;
+    const gone = [...this.e.gone].sort((a, b) => b - a);
+    if (gone.length && !await confirmBox(gone.length === 1 ? t('למחוק את התיבה מהשיר? התווים שבה יימחקו מהפרטיטורה ומכל התפקידים. הגרסה הקודמת נשארת בהיסטוריית הגרסאות.')
+      : t('למחוק {n} תיבות מהשיר? התווים שבהן יימחקו מהפרטיטורה ומכל התפקידים. הגרסה הקודמת נשארת בהיסטוריית הגרסאות.', { n: gone.length }), t('מחיקה'), true)) return;
+    // the layout after the bars leave: its line breaks move with the bars that stay
+    const after = m => m - gone.filter(g => g < m).length;
+    const moved = L => ({ per: L.per, brk: Object.fromEntries(Object.entries(L.brk).filter(([m]) => !this.e.gone.has(+m)).map(([m, v]) => [after(+m), v])) });
+    const layout = this.layDirty || gone.length ? moved(this.e.layoutEdit) : null;
     // only the layout: kept with the song, the file stays as it is
-    if (!this.edits.size && !this.e.marks.size) {
+    if (!this.edits.size && !this.e.marks.size && !gone.length) {
       store.updateMeta(this.v.scoreId, { chartLayout: layout });
       const e = this.e; this.stop(); e.layout(); toast(t('הפריסה נשמרה'));
       return;
     }
-    const marks = [...this.e.marks];
+    const marks = [...this.e.marks].filter(([m]) => !this.e.gone.has(m));
+    // a section name on a deleted bar goes to the next bar that stays (when that one has no name)
+    const named = this.e.bars();
+    for (const g of [...gone].reverse()) {
+      const name = named[g] && named[g].rehearsal; if (!name) continue;
+      let nx = g + 1; while (this.e.gone.has(nx)) nx++;
+      if (named[nx] && !named[nx].rehearsal && !marks.some(([m]) => m === nx)) marks.push([nx, name]);
+    }
     const s = this.v.score; const ver = s.version;
     if (!ver.mscz && !await confirmBox(t('השיר יישמר כקובץ MuseScore, והתווים (גם ה-PDF והתפקידים) ייכתבו מחדש ב-MuseScore שבאייפד. הגרסה הקודמת נשארת בהיסטוריית הגרסאות.'), t('שמירה'))) return;
     this.busy = true; this.renderDock();
@@ -333,7 +362,7 @@ export class ChartWriter {
       const pEl = d.main.parts[idx] || d.main.parts[0];
       const staff = d.main.ids.get(pEl.querySelector(':scope > Staff'));
       let moved = 0;
-      const eds = [...this.edits.values()].sort((a, b) => a.m - b.m || a.at - b.at);
+      const eds = [...this.edits.values()].filter(ed => !this.e.gone.has(ed.m)).sort((a, b) => a.m - b.m || a.at - b.at);
       const used = new Set();
       for (const ed of eds) {
         const txt = this.fileText(ed.text);
@@ -351,8 +380,9 @@ export class ChartWriter {
       }
       // section names: rehearsal marks, at the start of their bar (in the score and in every part)
       for (const [mi, text] of marks) d.setSystemText(mi, 0, 'RehearsalMark', text);
+      for (const g of gone) d.deleteMeasure(g);   // from the last one back: the numbers before it stay
       const { saveEdited } = await import('./importer.js');
-      const res = await saveEdited(this.v.scoreId, d.save(), []);
+      const res = await saveEdited(this.v.scoreId, d.save(), d.ops.slice());
       if (layout) store.updateMeta(this.v.scoreId, { chartLayout: layout });
       // the chosen guesses teach the reader this handwriting
       for (const ed of eds) if (ed.chars && ed.text) keepSamples(ed.chars);

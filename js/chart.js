@@ -241,8 +241,28 @@ export class ChartEngine {
     this.chart = await chartOf(this.v.score);
     this.wrap = h('div', { class: 'chart', dir: 'ltr' });
     this.v.stage.replaceChildren(this.wrap);
+    this.bindHold();
   }
-  destroy() { if (this.writer) this.writer.stop(); }
+  destroy() { if (this.writer) this.writer.stop(); if (this.pad) this.pad.close(); }
+
+  // a long press on a bar opens it big, to write its notes by hand (barpad.js). Not while chords are written
+  // or the layout is edited (there a touch is ink or a menu), not for a guest
+  bindHold() {
+    let timer = 0, sx = 0, sy = 0;
+    const off = () => { clearTimeout(timer); timer = 0; };
+    this.wrap.addEventListener('pointerdown', e => {
+      off();
+      if (this.writer || this.pad || store.state.guest || !e.isPrimary) return;
+      const bar = e.target.closest && e.target.closest('.cc-bar[data-m]');
+      if (!bar) return;
+      sx = e.clientX; sy = e.clientY; const mi = +bar.dataset.m;
+      // (longer than the viewer's tap, so letting go afterwards turns no page)
+      timer = setTimeout(async () => { timer = 0; if (this.writer || this.pad) return; this.pad = true; const { openBarPad } = await import('./barpad.js'); this.pad = openBarPad(this, mi); }, 550);
+    });
+    this.wrap.addEventListener('pointermove', e => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) off(); });
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) this.wrap.addEventListener(ev, off);
+    this.wrap.addEventListener('contextmenu', e => e.preventDefault());
+  }
 
   // writing chords by hand (chartedit.js)
   async startWrite() {
@@ -291,7 +311,9 @@ export class ChartEngine {
   buildRows() {
     const { per, brk } = this.lay;
     const rows = []; let row = [];
+    const gone = this.gone;
     for (const m of this.bars()) {
+      if (gone && gone.has(m.i)) continue;                           // being deleted (not saved yet)
       if (m.pickup && !m.chords.length && !m.rehearsal) continue;   // an upbeat with no chord takes no place
       const b = brk[m.i];
       if (row.length && (b === 1 || row.length >= 8 || (b !== 0 && (row.length >= per || m.rehearsal)))) { rows.push(row); row = []; }
@@ -357,6 +379,7 @@ export class ChartEngine {
     const eff = m => (this.edits && this.edits.size ? { ...m, chords: this.chordsFor(m) } : m);
     for (const ms of this.bars()) {
       if (ms.i >= (this.rows[a] || [{ i: 0 }])[0].i) break;
+      if (this.gone && this.gone.has(ms.i)) continue;
       held = sounding(eff(ms), held);
     }
     for (let r = a; r < b; r++) {
