@@ -21,10 +21,31 @@ export function shiftChord(text, semis) {
 export class BarGestures {
   constructor(v) { this.v = v; this.sel = null; this.timer = 0; this.fired = false; this.first = null; this.clip = null; this.hit = null; }
   // only in edit mode (the pencil at the top): in the chart that is the chord writer, in Live the edit bar
-  ok() {
+  ok() { return this.on() && !this.why(); }
+  // edit mode is on (the pencil at the top): in the chart that is the chord writer, in Live the edit bar
+  on() { const v = this.v; const e = v.engine; return v.mode === 'chords' ? !!(e && e.writer) : v.mode === 'live' ? !!v.editing : false; }
+  // what keeps the bars from being touched although edit mode is on ('' : nothing). Said to the player, so a
+  // gesture that is refused never looks like a gesture that did not work.
+  why() {
     const v = this.v; const e = v.engine;
-    const on = v.mode === 'chords' ? !!(e && e.writer) : v.mode === 'live' ? !!v.editing : false;
-    return on && !v.perform && !v.locked && !store.state.guest && !v.noteEd && !(v.annot && v.annot.editing) && !v.pad && !!e.barAt && !e.edit;
+    // (a bar pad that is no longer on the screen holds nothing back)
+    if (v.pad && !(v.pad.el && v.pad.el.isConnected)) v.pad = null;
+    if (v.perform || v.locked) return t('המסך נעול (מצב הופעה): אין עריכה');
+    if (store.state.guest) return t('לנגן אורח אין עריכה');
+    if (v.noteEd || (e && e.edit)) return t('עורך התווים פתוח: קודם "סיום" שלו');
+    if (v.annot && v.annot.editing) return t('עיפרון ההערות פתוח: קודם לסגור אותו');
+    if (v.pad) return t('תיבה כבר פתוחה לכתיבה');
+    if (!e || !e.barAt) return t('התווים עוד נטענים');
+    return '';
+  }
+  // back to a clean start (entering edit mode, a song loaded again): nothing held, nothing half done
+  reset() {
+    this.off(); this.fired = false; this.hit = null; this.opening = false;
+    if (this.first) { clearTimeout(this.first.timer); this.first = null; }
+    const v = this.v;
+    if (v.pad && !(v.pad.el && v.pad.el.isConnected)) v.pad = null;
+    // (a bar pad left on the screen by a second double tap that came while the first was opening)
+    for (const el of v.el.querySelectorAll('.barpad')) if (!v.pad || v.pad.el !== el) el.remove();
   }
   off() { clearTimeout(this.timer); this.timer = 0; }
   down(e) {
@@ -52,6 +73,7 @@ export class BarGestures {
   // opens a stack of bars), and `own` (the chord writer's tap: a chord's menu) runs after a moment if no second
   // tap comes. Off the bars the viewer's own tap goes on (page turn, toolbar).
   tap(e, own = null) {
+    if (this.on() && this.why()) { const w = this.why(); if (Date.now() - (this.told || 0) > 3000) { this.told = Date.now(); toast(w, 3500); } return false; }
     if (!this.ok()) { this.hint(e); return false; }
     if (!this.hit) return false;
     const hit = this.hit; const now = Date.now();
@@ -90,9 +112,14 @@ export class BarGestures {
     return !(this.v.engine.writer && this.v.engine.writer.changes);
   }
   async openPad(hit) {
-    if (!await this.settle()) return;
-    const { openBarPad } = await import('./barpad.js');
-    this.v.pad = openBarPad(this.v, hit);
+    // (one bar at a time: a second double tap while the first is still opening opens nothing more)
+    if (this.opening || this.v.pad) return;
+    this.opening = true;
+    try {
+      if (!await this.settle()) return;
+      const { openBarPad } = await import('./barpad.js');
+      if (!this.v.pad) this.v.pad = openBarPad(this.v, hit);
+    } finally { this.opening = false; }
   }
 
   // ---------------------------------------------------------------- what to do with the bars picked
@@ -170,7 +197,7 @@ export class BarGestures {
       const { saveEdited } = await import('./importer.js');
       const res = await saveEdited(v.scoreId, d.save(), d.ops ? d.ops.slice() : []);
       toast(res.status === 'same' ? t('אין שינוי בקובץ') : t('נשמר: גרסה {v}', { v: v.score.version.v }));
-      if (mode === 'chords') store.updateMeta(v.scoreId, { view: 'chords' });
+      if (mode === 'chords' || mode === 'live') store.updateMeta(v.scoreId, { view: mode });
       await v.loadSong({});
       if (v.mode !== mode) await v.setMode(mode);
       await v.startEdit(true);   // still editing: the next bar can be picked at once

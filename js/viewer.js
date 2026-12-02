@@ -190,6 +190,9 @@ class Viewer {
     // (a song with no chord symbols yet has a chart too: they can be written into it by hand)
     this.chords = !!s.hasXml && !store.state.guest;
     if (this.chords && this.meta.view === 'chords') return this.setMode('chords', { atEnd });
+    // Live chosen for this song (or the song was edited in Live): it opens in Live again. Without this a song
+    // that got its PDFs from its first edit would reopen as a PDF page, where bars can't be edited
+    if (this.meta.view === 'live' && s.hasXml && !store.state.guest) return this.setMode('live', { atEnd });
     const phone = isPhone(s);
     const why = phone ? '' : await this.liveReason();
     let exact = !this.semis || store.pdfKeys(s).includes(this.semis);
@@ -206,7 +209,7 @@ class Viewer {
   async setMode(mode, { atEnd = false, chosen = false } = {}) {
     if (this.editing && mode !== 'live') this.stopEdit();
     const s = this.score;
-    if (chosen) store.updateMeta(this.scoreId, { view: mode === 'chords' ? 'chords' : null });
+    if (chosen) store.updateMeta(this.scoreId, { view: mode === 'chords' ? 'chords' : mode === 'live' ? 'live' : null });
     if (mode === 'chords' && !this.chords) mode = s.hasPdf ? 'page' : 'live';
     if (mode === 'page' && !s.hasPdf) { toast(t('לשיר הזה אין PDF – רק מצב חי')); mode = 'live'; }
     if (mode === 'page') {
@@ -665,6 +668,7 @@ class Viewer {
   // quiet: coming back into it after a save (no opening hint over the "saved" message)
   async startEdit(quiet = false) {
     if (store.state.guest || this.perform) return;
+    if (this.gest) this.gest.reset();
     if (this.mode === 'chords') { if (this.engine && this.engine.startWrite) await this.engine.startWrite(quiet); this.renderChrome(); return; }
     if (this.mode !== 'live' || this.noteEd) return;
     this.editing = true; this.el.classList.add('bar-editing');

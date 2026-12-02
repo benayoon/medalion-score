@@ -399,7 +399,7 @@ class BarPad {
       toast(res.status === 'same' ? t('אין שינוי בקובץ') : t('נשמר ב"{staff}", תיבה {m}: גרסה {v}', { staff: this.label || '', m: m + 1, v: this.v.score.version.v }), 4000);
       const mode = this.mode; const v = this.v;
       this.close();
-      if (mode === 'chords') store.updateMeta(v.scoreId, { view: 'chords' });   // back to the view the bar was opened from
+      if (mode === 'chords' || mode === 'live') store.updateMeta(v.scoreId, { view: mode });   // back to the view the bar was opened from, now and when the song is opened again
       await v.loadSong({});
       if (v.mode !== mode) await v.setMode(mode);
       await v.startEdit(true);   // the bar was opened from edit mode: still in it
