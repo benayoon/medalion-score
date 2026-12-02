@@ -219,7 +219,7 @@ export class LiveEngine {
           if (this.concert && !edit) t = t.replace(/\s*<actualKey>-?\d+<\/actualKey>/g, '');
           if (!edit) { const sh = readShift(this.readKey(), this.v.semis); if (sh.semis || sh.oct) t = transposeMscx(t, sh.semis, sh.oct); }
           t = fixSlashes(t);
-          if (ph) t = t.replace(/<LayoutBreak>(?:(?!<\/LayoutBreak>)[\s\S])*?<subtype>(?:line|page)<\/subtype>[\s\S]*?<\/LayoutBreak>\s*/g, '');
+          if (ph) t = t.replace(/<LayoutBreak>(?:(?!<\/LayoutBreak>)[\s\S])*?<subtype>(?:line|page|noBreak)<\/subtype>[\s\S]*?<\/LayoutBreak>\s*/g, '');
           if (!st.liveLyrics) t = t.replace(/<Lyrics>[\s\S]*?<\/Lyrics>\s*/g, '');
           if (f.fromXml) t = setMsTitle(t, s.title, s.composer);
         } else {

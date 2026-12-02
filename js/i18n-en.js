@@ -564,6 +564,8 @@ export default {
   "איפוס הפריסה: ארבע תיבות בשורה": "Reset the layout: four bars in a line",
   "תיבה {m}": "Bar {m}",
   "הפריסה נשמרה": "Layout saved",
+  "הפריסה לא השתנתה: שורה בצ׳ארט מכילה עד 8 תיבות": "The layout did not change: a line of the chart holds 8 bars at the most",
+  "שורה בצ׳ארט מכילה עד 8 תיבות. סימנת {n}": "A line of the chart holds 8 bars at the most. You picked {n}",
   "המסך נעול (מצב הופעה): אין עריכה": "The screen is locked (performance mode): no editing",
   "לנגן אורח אין עריכה": "A guest player can't edit",
   "עורך התווים פתוח: קודם \"סיום\" שלו": "The note editor is open: finish it first",

@@ -100,6 +100,14 @@ export class BarGestures {
     }
     this.out = { t: now, x: e.clientX, y: e.clientY };
   }
+  // a change of the chart's layout; when the lines stay as they were, the player is told why
+  lay(fn) {
+    const e = this.v.engine; const w = e.writer;
+    const sig = () => e.rows.map(r => r.map(m => m.i).join(',')).join('|');
+    const before = sig();
+    w.layChange(fn);
+    if (sig() === before) toast(t('הפריסה לא השתנתה: שורה בצ׳ארט מכילה עד 8 תיבות'), 4000);
+  }
   select(r) { this.sel = r; const e = this.v.engine; if (e && e.markSel) e.markSel(r); }
   // what the chord writer holds and has not saved (chords, section names, layout, deleted bars) goes into the
   // file first: the next step writes the file itself. → false: the player said no
@@ -139,8 +147,8 @@ export class BarGestures {
       const mark = x => go(() => { this.select(null); w.setMark(m0, x); });
       layout = [
         h('div', { class: 'row' },
-          first && ri === 0 ? null : first ? h('button', { class: 'btn labeled', onclick: go(() => { this.select(null); w.layChange(l => { l.brk[m0] = 0; }); }) }, t('חיבור לשורה הקודמת'))
-            : h('button', { class: 'btn labeled', onclick: go(() => { this.select(null); w.layChange(l => { l.brk[m0] = 1; }); }) }, t('שורה חדשה מכאן')),
+          first && ri === 0 ? null : first ? h('button', { class: 'btn labeled', onclick: go(() => { this.select(null); this.lay(l => { l.brk[m0] = 0; }); }) }, t('חיבור לשורה הקודמת'))
+            : h('button', { class: 'btn labeled', onclick: go(() => { this.select(null); this.lay(l => { l.brk[m0] = 1; }); }) }, t('שורה חדשה מכאן')),
           h('span', { class: 'cc-per' },
             h('button', { class: 'btn ghost', disabled: L.per <= 2, 'aria-label': t('פחות תיבות בשורה'), onclick: go(() => { this.select(null); w.setPer(L.per - 1); }) }, '−'),
             h('span', {}, t('{n} בשורה', { n: L.per })),
@@ -282,6 +290,7 @@ export class BarGestures {
     const v = this.v;
     if (v.mode === 'chords') {
       this.select(null);
+      if (m1 - m0 + 1 > 8) { toast(t('שורה בצ׳ארט מכילה עד 8 תיבות. סימנת {n}', { n: m1 - m0 + 1 }), 4000); return; }
       v.engine.writer.layChange(l => { l.brk[m0] = 1; for (let k = m0 + 1; k <= m1; k++) l.brk[k] = 0; l.brk[m1 + 1] = 1; });
       toast(t('התיבות בשורה אחת'));
       return;
@@ -291,15 +300,17 @@ export class BarGestures {
       for (const f of d.files) {
         const top = [...f.toLocal.keys()][0]; if (!top) continue;
         const ms = d.measures(f, top);
-        const set = (el, on) => {
+        // what a bar ends with: 'line' a new line after it, 'noBreak' the next bar stays on its line (MuseScore's
+        // "keep bars on the same line": it tightens the spacing to fit them), '' nothing of its own
+        const set = (el, kind) => {
           if (!el) return;
-          for (const b of [...el.children].filter(c => c.tagName === 'LayoutBreak' && /line|page/.test((c.querySelector('subtype') || {}).textContent || ''))) b.remove();
-          if (!on) return;
-          const lb = f.doc.createElement('LayoutBreak'); const st = f.doc.createElement('subtype'); st.textContent = 'line'; lb.append(st); el.prepend(lb);
+          for (const x of [...el.children].filter(c => c.tagName === 'LayoutBreak' && /^(line|page|noBreak)$/.test((c.querySelector('subtype') || {}).textContent || ''))) el.removeChild(x);
+          if (!kind) return;
+          const lb = f.doc.createElement('LayoutBreak'); const st = f.doc.createElement('subtype'); st.textContent = kind; lb.append(st); el.prepend(lb);
         };
-        if (m0 > 0) set(ms[m0 - 1], true);
-        for (let k = m0; k < m1; k++) set(ms[k], false);
-        set(ms[m1], true);
+        if (m0 > 0) set(ms[m0 - 1], 'line');
+        for (let k = m0; k < m1; k++) set(ms[k], 'noBreak');
+        set(ms[m1], 'line');
       }
     });
   }
