@@ -6,7 +6,7 @@
 // What the hand may write: note heads (hollow, filled, or a quick slanted dash), stems, flags and beams (eighths, sixteenths), a dot
 // after a head, a sharp or flat before it, heads stacked into a chord, a quarter rest (a zigzag), a half or
 // whole rest (a short thick dash on / under a line), an eighth rest (a small "7"). A tap on a note removes it.
-import { h, toast, confirmBox } from './ui.js';
+import { h, toast, confirmBox, finePoints } from './ui.js';
 import * as store from './store.js';
 import { t } from './i18n.js';
 import { classify } from './ink.js';
@@ -317,8 +317,7 @@ class BarPad {
   }
   move(e) {
     if (!this.cur || e.pointerId !== this.cur.id) return;
-    const co = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-    for (const x of (co.length ? co : [e])) { const p = this.pt(x); this.seg(this.cur.at(-1), p); this.cur.push(p); }
+    for (const x of finePoints(e)) { const p = this.pt(x); this.seg(this.cur.at(-1), p); this.cur.push(p); }
   }
   up(e) {
     if (!this.cur || e.pointerId !== this.cur.id) return;

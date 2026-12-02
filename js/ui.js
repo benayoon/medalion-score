@@ -169,6 +169,21 @@ export const fmtDate = t => t ? new Date(t).toLocaleDateString(locale(), { day: 
 export const fmtDateTime = t => t ? new Date(t).toLocaleString(locale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 
 // long press helper (for menus / exits)
+// The points of a pointer move, finer than the events themselves (Apple Pencil reports 240 a second, the
+// events come 60 a second). Safari on the iPad can report these fine points a few pixels off from the event
+// they belong to (an app on the home screen, under the status bar: the fine points are measured from another
+// origin), so fast pencil strokes landed above the pencil's tip while slow ones and taps were right. The last
+// fine point is the event itself: whatever it is off by, all of them are put back by.
+// → [{ clientX, clientY, timeStamp, pressure }] (the event alone where there are no fine points)
+export function finePoints(e) {
+  const co = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  if (!co.length) return [e];
+  const last = co[co.length - 1];
+  const dx = e.clientX - last.clientX, dy = e.clientY - last.clientY;
+  if (!dx && !dy) return co;
+  return co.map(c => ({ clientX: c.clientX + dx, clientY: c.clientY + dy, timeStamp: c.timeStamp, pressure: c.pressure, pointerType: c.pointerType, pointerId: c.pointerId }));
+}
+
 export function onLongPress(el, fn, ms = 600) {
   let t = null;
   el.addEventListener('pointerdown', e => { t = setTimeout(() => { t = null; fn(e); }, ms); });

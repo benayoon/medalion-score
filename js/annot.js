@@ -2,7 +2,7 @@
 // Every mark is stored in PDF points and anchored to the nearest measure (layout computed from MusicXML),
 // so when a new version is imported the mark moves with its measure. Marks whose measure is gone
 // are flagged for review instead of silently landing in the wrong place.
-import { h, icon, btn, toast, promptBox, sheet } from './ui.js';
+import { h, icon, btn, toast, promptBox, sheet, finePoints } from './ui.js';
 import * as store from './store.js';
 import { t } from './i18n.js';
 
@@ -190,7 +190,7 @@ export class Annotator {
         return;
       }
       if (!cur) return;
-      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+      const evs = finePoints(e);
       if (cur.tool === 'pen' || cur.tool === 'marker') for (const ev of evs) cur.pts.push(toPt(ev));
       else cur.pts = [cur.pts[0], toPt(e)];
       const el = this.render(cur, { dx: 0, dy: 0 });

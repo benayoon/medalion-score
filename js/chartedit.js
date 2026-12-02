@@ -3,7 +3,7 @@
 // chord: change it, type it or remove it. "שמירה" writes every chord into the song's MuseScore file (a new
 // version; the one before stays in the history), so live mode and the PDFs have them too. What the player
 // accepts teaches the reader that player's handwriting.
-import { h, toast, confirmBox, promptBox } from './ui.js';
+import { h, toast, confirmBox, promptBox, finePoints } from './ui.js';
 import * as store from './store.js';
 import { t } from './i18n.js';
 import { recognize, splitChords, setOwnSamples, sampleOf } from './ink.js';
@@ -122,8 +122,7 @@ export class ChartWriter {
     this.v.gest.move(e);
     if (this.v.gest.fired) return this.dropCur();
     if (!this.cur || e.pointerId !== this.cur.id) return;
-    const co = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-    for (const x of (co.length ? co : [e])) this.cur.push(this.pt(x));
+    for (const x of finePoints(e)) this.cur.push(this.pt(x));
     this.paint();
   }
   up(e) {
