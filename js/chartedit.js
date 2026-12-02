@@ -111,11 +111,25 @@ export class ChartWriter {
     const r = this.canvas.getBoundingClientRect();
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const s of this.strokes) for (const p of s) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
-    const ih = Math.max(16, y1 - y0); const pad = Math.max(14, 0.4 * ih);
+    // (handwriting is loose: the gap before the next letter can be most of a letter's height)
+    const ih = Math.max(20, y1 - y0); const pad = Math.max(24, 0.6 * ih);
     if (x >= r.left + x0 - pad && x <= r.left + x1 + pad && y >= r.top + y0 - pad && y <= r.top + y1 + pad) return true;
     const b = this.actEl(); if (!b) return false;
-    const br = b.getBoundingClientRect();
-    return x >= br.left && x <= br.right && y >= br.top && y <= br.bottom;
+    // the bar, and some room above and under it (a raised 7, a low "-" or a bass after "/")
+    const br = b.getBoundingClientRect(); const vy = 0.4 * br.height;
+    return x >= br.left - 6 && x <= br.right + 6 && y >= br.top - vy && y <= br.bottom + vy;
+  }
+  // the bar a first stroke belongs to: the one under it, or the nearest one close by (a stroke started in
+  // the gap between lines or just over a barline)
+  nearBar(x, y) {
+    const b = this.barAt(x, y); if (b) return b;
+    let best = null, bd = 48;
+    for (const el of this.v.stage.querySelectorAll('.cc-bar[data-m]')) {
+      const q = el.getBoundingClientRect();
+      const d = Math.hypot(Math.max(q.left - x, 0, x - q.right), Math.max(q.top - y, 0, y - q.bottom));
+      if (d < bd) { bd = d; best = el; }
+    }
+    return best;
   }
   // the bar's ink into chords now (→ true: there was some)
   flush() { if (this.cur || !this.strokes.length) return false; this.read(); return true; }
@@ -129,6 +143,8 @@ export class ChartWriter {
         if (this.cur && !this.cur.pen) this.cur = null;
       }
     } else if (this.penOnly) return;
+    // while the pencil's ink waits in a bar, a hand on the screen is nothing: it neither writes nor reads the ink
+    else if (this.strokes.some(x => x.pen)) return;
     if (!e.isPrimary || this.cur) return;
     // the pen somewhere else: what was written in the bar before becomes chords
     const read = this.strokes.length && !this.inZone(e.clientX, e.clientY) ? (this.closePop(), this.read(), true) : false;
@@ -138,7 +154,7 @@ export class ChartWriter {
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* (no capture for this pointer: fine) */ }
     if (!this.strokes.length) {
       // the first stroke: the bar it starts in is the one written in
-      const b = this.barAt(e.clientX, e.clientY);
+      const b = this.nearBar(e.clientX, e.clientY);
       this.act = b ? +b.dataset.m : null;
     }
     this.cur = [this.pt(e)]; this.cur.pen = e.pointerType === 'pen'; this.cur.id = e.pointerId; this.cur.read = read;
