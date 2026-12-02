@@ -69,9 +69,13 @@ export class BarGestures {
   // outside edit mode: a double tap on the music is someone trying to edit. Say where editing is (once in a while)
   hint(e) {
     const v = this.v;
-    if (v.perform || v.locked || store.state.guest || v.noteEd || (v.mode !== 'live' && v.mode !== 'chords')) return;
+    if (v.perform || v.locked || store.state.guest || v.noteEd || (v.annot && v.annot.editing)) return;
     const now = Date.now(); const o = this.out;
-    if (o && now - o.t < DOUBLE && Math.hypot(e.clientX - o.x, e.clientY - o.y) < 44 && now - (this.hinted || 0) > 20000) { this.hinted = now; toast(t('כדי לערוך תיבה: קודם העיפרון שבסרגל למעלה'), 4000); }
+    if (o && now - o.t < DOUBLE && Math.hypot(e.clientX - o.x, e.clientY - o.y) < 44 && now - (this.hinted || 0) > 20000) {
+      this.hinted = now;
+      // (the PDF page is a picture: its bars can't be edited. Editing is in Live and in Chords)
+      toast(v.mode === 'live' || v.mode === 'chords' ? t('כדי לערוך תיבה: קודם העיפרון שבסרגל למעלה') : t('בתצוגת "דף" (PDF) אי אפשר לערוך תיבות. עוברים ל"חי" או ל"אקורדים" למעלה, ואז העיפרון'), 5000);
+    }
     this.out = { t: now, x: e.clientX, y: e.clientY };
   }
   select(r) { this.sel = r; const e = this.v.engine; if (e && e.markSel) e.markSel(r); }

@@ -22,7 +22,17 @@ async function main() {
   renderLibrary();
 
   if ('serviceWorker' in navigator && window.isSecureContext) {
-    navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
+    // A new version arrives while the app is open: the service worker swaps the cached files, and without a
+    // reload the screens already loaded would go on with the old code while what loads later (the bar pad,
+    // the gestures…) is new. That mix breaks things, so the app reloads once when a new version takes over
+    // (after a show, never in the middle of one).
+    let had = !!navigator.serviceWorker.controller; let reloading = false;
+    const reload = () => { if (reloading) return; if (store.state.performing) { setTimeout(reload, 30000); return; } reloading = true; location.reload(); };
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) { had = true; return; } reload(); });
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      // back in the app after a while: look for a new version now, not only when the app is opened afresh
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine) reg.update().catch(() => {}); });
+    }).catch(e => console.warn('SW', e));
   }
   // ask Safari not to evict the library (granted to apps added to the home screen)
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

@@ -7,6 +7,8 @@ import { t, lang, setLang } from './i18n.js';
 import { PICKS, drawingOf, instrumentOf } from './instruments.js';
 import { READ_KEYS, readKeyOf, myReadKey } from './concert.js';
 
+import { BUILD } from './version.js';
+
 export function openSettings() {
   const st = store.state.settings;
   const set = (k) => v => store.setSetting(k, v);
@@ -76,7 +78,15 @@ export function openSettings() {
     storage.textContent = parts.join(' · ');
   })();
 
+  // which version is running, and a way to fetch the newest one now
+  const verRow = h('p', { class: 'hint app-version' }, t('גרסה {v}', { v: BUILD }) + ' ',
+    h('button', { class: 'btn labeled', onclick: async () => {
+      toast(t('בודק אם יש גרסה חדשה…'), 4000);
+      try { const r = await navigator.serviceWorker.getRegistration(); if (r) await r.update(); } catch { /* (offline: the same version opens again) */ }
+      setTimeout(() => location.reload(), 1500);
+    } }, t('בדיקת עדכון ורענון')));
   sheet(t('הגדרות'), h('div', { class: 'settings' },
+    verRow,
     h('h3', {}, t('שפה')),
     h('div', { class: 'field' },
       segmented([{ value: 'en', label: 'English' }, { value: 'he', label: 'עברית' }], lang(), v => setLang(v))),
