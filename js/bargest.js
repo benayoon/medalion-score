@@ -6,7 +6,7 @@ import { h, toast, sheet, confirmBox } from './ui.js';
 import * as store from './store.js';
 import { t } from './i18n.js';
 
-const HOLD = 500, DOUBLE = 320, WAIT = 260;
+const HOLD = 500, DOUBLE = 520, WAIT = 380;
 const STEP = [0, 2, 4, 5, 7, 9, 11];
 const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'], FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 // "Bbm7/F" a few semitones away (flats stay flats, sharps stay sharps)
@@ -34,34 +34,45 @@ export class BarGestures {
     if (this.sel) this.select(null);
     if (!hit) return;
     this.sx = e.clientX; this.sy = e.clientY;
-    this.timer = setTimeout(() => { this.timer = 0; if (!this.ok()) return; if (hit.mm) { this.hit = null; this.openBars(); return; } this.fired = true; this.anchor = hit.m; this.select([hit.m, hit.m]); if (this.first) { clearTimeout(this.first.timer); this.first = null; } }, HOLD);
+    // (a multi-measure rest is one box for a stack of bars: it is picked whole)
+    const end = hit.m + (hit.mm || 1) - 1;
+    this.timer = setTimeout(() => { this.timer = 0; if (!this.ok()) return; this.fired = true; this.anchor = [hit.m, end]; this.select([hit.m, end]); if (this.first) { clearTimeout(this.first.timer); this.first = null; } }, HOLD);
   }
   move(e) {
     if (this.timer && Math.hypot(e.clientX - this.sx, e.clientY - this.sy) > 10) this.off();
     if (!this.fired) return;
     const hit = this.v.engine.barAt(e.clientX, e.clientY);
-    if (hit) this.select([Math.min(this.anchor, hit.m), Math.max(this.anchor, hit.m)]);
+    if (hit) this.select([Math.min(this.anchor[0], hit.m), Math.max(this.anchor[1], hit.m + (hit.mm || 1) - 1)]);
   }
   // → true: this release was the end of a long press (nothing else happens with it)
   up() { this.off(); if (!this.fired) return false; this.fired = false; if (this.sel) this.menu(); return true; }
   cancel() { this.off(); if (this.fired) { this.fired = false; this.select(null); } }
-  // a tap that did not move → true: taken here (act, the viewer's own tap, runs a moment later unless a second tap comes)
-  tap(e, act) {
-    if (!this.ok() || !this.hit) return false;
-    const hit = this.hit;
+  // A tap that did not move. → true: taken here.
+  // In edit mode a tap on a bar never turns the page: a second tap on it opens the bar to write its notes (or
+  // opens a stack of bars), and `own` (the chord writer's tap: a chord's menu) runs after a moment if no second
+  // tap comes. Off the bars the viewer's own tap goes on (page turn, toolbar).
+  tap(e, own = null) {
+    if (!this.ok()) { this.hint(e); return false; }
+    if (!this.hit) return false;
+    const hit = this.hit; const now = Date.now();
     if (this.clip) { this.paste(hit.m); return true; }
     const f = this.first;
-    if (f && Date.now() - f.t < DOUBLE && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 32) { clearTimeout(f.timer); this.first = null; if (hit.mm) this.openBars(); else this.openPad(hit); return true; }
-    if (f) { clearTimeout(f.timer); f.act(); }
-    this.first = { t: Date.now(), x: e.clientX, y: e.clientY, act, timer: setTimeout(() => { this.first = null; act(); }, WAIT) };
+    if (f && now - f.t < DOUBLE && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 44) {
+      clearTimeout(f.timer); this.first = null;
+      if (hit.mm) this.stack(hit.m, hit.m + hit.mm - 1, true); else this.openPad(hit);
+      return true;
+    }
+    if (f) clearTimeout(f.timer);
+    this.first = { t: now, x: e.clientX, y: e.clientY, timer: own ? setTimeout(() => { if (this.first && this.first.t === now) own(); }, WAIT) : 0 };
     return true;
   }
-  // a multi-measure rest was touched: the song's long rests open into bars, so the bar meant can be picked
-  async openBars() {
+  // outside edit mode: a double tap on the music is someone trying to edit. Say where editing is (once in a while)
+  hint(e) {
     const v = this.v;
-    store.updateMeta(v.scoreId, { openBars: true });
-    toast(t('השתיקות הארוכות נפתחו לתיבות. עכשיו אפשר לבחור תיבה'), 4500);
-    await v.setMode('live');
+    if (v.perform || v.locked || store.state.guest || v.noteEd || (v.mode !== 'live' && v.mode !== 'chords')) return;
+    const now = Date.now(); const o = this.out;
+    if (o && now - o.t < DOUBLE && Math.hypot(e.clientX - o.x, e.clientY - o.y) < 44 && now - (this.hinted || 0) > 20000) { this.hinted = now; toast(t('כדי לערוך תיבה: קודם העיפרון שבסרגל למעלה'), 4000); }
+    this.out = { t: now, x: e.clientX, y: e.clientY };
   }
   select(r) { this.sel = r; const e = this.v.engine; if (e && e.markSel) e.markSel(r); }
   // what the chord writer holds and has not saved (chords, section names, layout, deleted bars) goes into the
@@ -111,7 +122,12 @@ export class BarGestures {
         h('h4', {}, t('התווים')),
       ];
     }
+    // Live: a stack of bars (a multi-measure rest) opens into its bars; bars of rest in a row merge into one
+    const stackRow = v.mode === 'live' && n > 1 ? h('div', { class: 'row wrap' },
+      h('button', { class: 'btn labeled', onclick: go(() => this.stack(m0, m1, true)) }, t('פתיחה לתיבות נפרדות')),
+      h('button', { class: 'btn labeled', onclick: go(() => this.stack(m0, m1, false)) }, t('איחוד לשתיקה ארוכה'))) : null;
     const body = h('div', { class: 'cc-barmenu' },
+      stackRow,
       this.clip ? h('button', { class: 'btn labeled big primary', onclick: go(() => this.paste(m0)) }, t('הדבקה כאן')) : null,
       ...(layout || []),
       h('div', { class: 'row wrap' },
@@ -189,6 +205,28 @@ export class BarGestures {
         // the chord symbols over these bars, wherever they are written
         if (iv) for (const s of all) for (let m = m0; m <= m1; m++) for (const c of d.chordSymbols(s.id, m)) d.setChordSymbol(s.id, m, c.tick, shiftChord(c.text, semis));
       });
+    });
+  }
+  // A stack of bars (a multi-measure rest). open: each of the bars m0…m1 stands alone from now on (MuseScore's
+  // "break multi-measure rest" on every one of them). Not open: the breaks inside m0…m1 go, so the bars of rest
+  // among them join into one long rest again (bars with notes stay as they are). In the score and every part.
+  stack(m0, m1, open) {
+    const v = this.v;
+    return this.edit(d => {
+      d.snapshot();
+      for (const f of d.files) for (const id of f.toLocal.keys()) {
+        const ms = d.measures(f, id);
+        // (merging: the long rest starts on the first bar picked and ends on the last, so the bar after it starts anew)
+        for (let k = m0; k <= m1 + (open ? 0 : 1); k++) {
+          const el = ms[k]; if (!el) continue;
+          for (const b of [...el.children].filter(c => c.tagName === 'breakMultiMeasureRest')) el.removeChild(b);
+          if (!open && k > m0 && k <= m1) continue;
+          const b = f.doc.createElement('breakMultiMeasureRest'); b.textContent = '1';
+          const eid = [...el.children].find(c => c.tagName === 'eid'); if (eid) eid.after(b); else el.prepend(b);
+        }
+      }
+      // (the song-wide "every bar on its own" would hide a merge)
+      if (!open && v.meta.openBars) store.updateMeta(v.scoreId, { openBars: false });
     });
   }
   // repeat signs around the bars: one at the start of the first, one at the end of the last (in the score and

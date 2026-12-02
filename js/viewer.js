@@ -369,7 +369,7 @@ class Viewer {
         if (forward) this.next(); else this.prev();
       };
       // on a bar the tap waits a moment: a second tap opens the bar instead
-      if (this.gest.tap(e, act)) return;
+      if (this.gest.tap(e)) return;
       act();
     });
   }
@@ -671,7 +671,9 @@ class Viewer {
     if (!this.editDock) {
       this.editDock = h('div', { class: 'cc-dock', dir: 'auto' },
         h('button', { class: 'btn labeled', onclick: () => this.stopEdit() }, t('סיום')),
+        h('button', { class: 'btn ghost', title: t('עמוד קודם'), onclick: () => this.prev() }, '‹'),
         h('span', { class: 'cc-dock-hint' }, t('החזקה על תיבה: סימון ופעולות · הקשה כפולה: כתיבת תווים')),
+        h('button', { class: 'btn ghost', title: t('עמוד הבא'), onclick: () => this.next() }, '›'),
         h('button', { class: 'btn labeled', onclick: () => { this.stopEdit(); this.startNoteEdit(); } }, t('עריכה מדויקת')));
       this.el.append(this.editDock);
     }
