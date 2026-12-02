@@ -131,7 +131,7 @@ export function openSettings() {
       h('button', { class: 'btn labeled', onclick: () => restoreInput.click() }, icon('import'), t('שחזור מגיבוי')), restoreInput),
     h('p', { class: 'hint' }, t('הגיבוי כולל הגדרות, תגיות, סטליסטים והערות עיפרון (בלי קובצי התווים עצמם, שנשארים אצלך ב-iCloud).')),
     storage,
-    h('p', { class: 'muted small' }, t('Medalion Score · גרסה {v}', { v: '0.7.0' }))), { wide: true });
+    h('p', { class: 'muted small' }, t('Medalion Score · גרסה {v}', { v: BUILD }))), { wide: true });
 }
 
 async function clearFonts() {
