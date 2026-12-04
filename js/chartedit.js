@@ -223,7 +223,7 @@ export class ChartWriter {
     const w = x1 - x0, hh = y1 - y0;
     if (w < 12) return false;
     // turns from left to right and back, each of a fair part of the width (a letter's curves are not that)
-    const step = Math.max(4, 0.25 * w);
+    const step = Math.max(4, 0.3 * w);
     let dir = 0, turns = 0, hi = s[0].x, lo = s[0].x;
     for (const p of s) {
       if (dir !== -1 && p.x > hi) hi = p.x;
@@ -231,9 +231,13 @@ export class ChartWriter {
       if (dir !== -1 && hi - p.x > step) { if (dir === 1) turns++; dir = -1; lo = p.x; }
       else if (dir !== 1 && p.x - lo > step) { if (dir === -1) turns++; dir = 1; hi = p.x; }
     }
-    if (turns < 3 || len < 3 * Math.max(w, hh)) return false;
-    const r = this.canvas.getBoundingClientRect(); const padd = 6;
-    const inside = (cx, cy) => cx >= x0 - padd && cx <= x1 + padd && cy >= y0 - padd && cy <= y1 + padd;
+    // (the bows of a B or a 3 turn three times and are about three times as long as they are tall: four turns
+    // and more ink than that is a scribble)
+    if (turns < 4 || len < 3.3 * Math.max(w, hh)) return false;
+    const r = this.canvas.getBoundingClientRect();
+    // what is crossed out lies under the scribble, not at its edge (the stem of a B stands at the edge of its bows)
+    const mx = 0.12 * w;
+    const inside = (cx, cy) => cx >= x0 + mx && cx <= x1 - mx && cy >= y0 - 6 && cy <= y1 + 6;
     // ink not read yet under it
     const rubbed = this.strokes.filter(o => {
       if (o === s) return false;
