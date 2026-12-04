@@ -157,6 +157,8 @@ export class ChartWriter {
     this.v.gest.down(e);
     if (!read) this.closePop();
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* (no capture for this pointer: fine) */ }
+    // the touch that read the bar before does only that: it draws nothing (whole, until the pen is lifted)
+    if (read) { this.cur = [this.pt(e)]; this.cur.pen = e.pointerType === 'pen'; this.cur.id = e.pointerId; this.cur.read = true; return; }
     if (!this.strokes.length) {
       // the first stroke: the bar it starts in is the one written in
       const b = this.nearBar(e.clientX, e.clientY);
@@ -185,15 +187,18 @@ export class ChartWriter {
     const s = this.cur; this.cur = null;
     const len = s.reduce((a, p, i) => a + (i ? Math.hypot(p.x - s[i - 1].x, p.y - s[i - 1].y) : 0), 0);
     const tap = len < 8 && s.at(-1).t - s[0].t < 350;
+    // the touch that turned the ink into chords: no ink of its own. As a tap on a chord it opens that chord's
+    // choices, and a second tap still opens the bar to write its notes
+    if (s.read) {
+      if (tap) { const x = e.clientX, y = e.clientY; this.v.gest.tap(e, null); if (this.chordAt(x, y)) this.tapAt(x, y); }
+      return;
+    }
     // a tap on a red bar: its ink is the ink written again, and the tap is no dot in it
     if (tap && s.woke) { this.strokes = this.strokes.filter(x => x !== s); this.paint(); this.renderDock(); return; }
     // a tap, not a stroke (alone: with ink in the bar it is a dot of the writing)
     if (tap && this.strokes.length === 1) {
       this.strokes = []; this.act = null; this.paint();
       const x = e.clientX, y = e.clientY;
-      // the tap that turned the ink into chords does only that (the guesses stay open over the chord), unless it
-      // was on a chord: then that chord's choices. A second tap still opens the bar to write its notes
-      if (s.read) { this.v.gest.tap(e, null); if (this.chordAt(x, y)) this.tapAt(x, y); return; }
       // on a chord, its menu (a second tap opens the bar to write its notes: the tap waits a moment for it)
       if (this.v.gest.tap(e, () => this.tapAt(x, y))) return;
       return this.tapAt(x, y);
