@@ -212,7 +212,8 @@ function parseRaw(text) {
 }
 
 // the chords of a bar as they sound: its own, or the last chord before it going on through the bar
-const sounding = (m, held) => (m.chords.length ? m.chords : held ? [{ ...held[held.length - 1], at: 0 }] : null);
+// a bar shows the chords written in it and nothing else: an empty bar stays empty (no "%" for "as before")
+const sounding = m => (m.chords.length ? m.chords : null);
 
 // the line between two bars (l: the bar on its left, r: on its right; end: the end of a line):
 // a repeat is a curly bracket with two dots, as in a lead sheet
@@ -332,7 +333,7 @@ export class ChartEngine {
         i: m.i, rehearsal: m.rehearsal || '', ending: m.ending || '', time: m.time && m.i > 0 ? m.time : null, beats: m.beats, beatType: m.beatType,
         segno: !!m.segno, coda: !!m.coda, words: m.words || [], times: m.repEnd && m.times > 2 ? m.times : 0,
         left: lineKind(ms[k - 1], m), right: k === ms.length - 1 ? lineKind(m, null, true) : null,
-        simile: same && !m.ending && !m.rehearsal,
+        simile: false,
         chords: (chords || []).map(x => { if (x.nc) return { at: x.at, nc: true }; const [lo, hi] = splitQ(x.q || ''); return { at: x.at, root: sp(x.step, x.alter), lo, hi: jazzHi(hi), bass: x.bass ? sp(x.bass.step, x.bass.alter) : '' }; }),
       };
     }));
@@ -460,8 +461,7 @@ export class ChartEngine {
       && chords.every((c, k) => { const p = held[k]; return Math.abs(p.at - c.at) < 1e-6 && !!p.nc === !!c.nc && p.step === c.step && p.alter === c.alter && p.q === c.q && JSON.stringify(p.bass) === JSON.stringify(c.bass); });
     // a bar with no chord of its own goes on with the chord before it: "%", as a bar that repeats the one before
     // (a new section or an ending writes its chord again)
-    if (same && !m.ending && !m.rehearsal) el.append(h('span', { class: 'cc-sim', 'aria-label': t('כמו התיבה הקודמת'), html: SIMILE }));
-    else el.append(this.chordsBox(m, chords));
+    el.append(this.chordsBox(m, chords));
     return el;
   }
   chordsBox(m, chords) {
@@ -499,6 +499,6 @@ export class ChartEngine {
   }
 
   displayControls() {
-    return [h('p', { class: 'hint' }, t('צ׳ארט האקורדים נבנה מסימני האקורדים שבקובץ: ארבע תיבות בשורה, שורה חדשה בכל סימן חזרה (A, B…). "%" היא תיבה שחוזרת על הקודמת. בטון שנבחר, ובכתב של הפרט שנבחר.'))];
+    return [h('p', { class: 'hint' }, t('צ׳ארט האקורדים נבנה מסימני האקורדים שבקובץ: ארבע תיבות בשורה, שורה חדשה בכל סימן חזרה (A, B…). תיבה בלי אקורד נשארת ריקה. בטון שנבחר, ובכתב של הפרט שנבחר.'))];
   }
 }

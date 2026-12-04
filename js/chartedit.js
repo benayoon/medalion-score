@@ -36,10 +36,14 @@ export function msQuality(q) {
 }
 
 const PEN = 'inkPenOnly';
+// a letter farther than this from every letter known is not a letter (measured: real letters against the other
+// samples of the same hand stay under 1.1 nearly always, scribbles start at 1.15 and are mostly over 1.3)
+const UNSURE = 1.35;
+const RED = '#e5484d';
 
 export class ChartWriter {
   constructor(eng) {
-    this.e = eng; this.v = eng.v; this.strokes = []; this.cur = null; this.timer = 0; this.undo = [];
+    this.e = eng; this.v = eng.v; this.strokes = []; this.held = new Map(); this.cur = null; this.timer = 0; this.undo = [];
   }
   get edits() { return this.e.edits; }
 
@@ -82,7 +86,7 @@ export class ChartWriter {
     this.paint();
   }
   // (ink not read yet counts: Save and leaving read it first)
-  get changes() { return this.edits.size + this.e.marks.size + (this.layDirty ? 1 : 0) + this.e.gone.size + (this.strokes.length ? 1 : 0); }
+  get changes() { return this.edits.size + this.e.marks.size + (this.layDirty ? 1 : 0) + this.e.gone.size + (this.strokes.length ? 1 : 0) + this.held.size; }
   renderDock() {
     const n = this.changes; const L = this.e.layoutEdit;
     this.dock.replaceChildren(...[
@@ -95,6 +99,7 @@ export class ChartWriter {
       this.e.pages.length > 1 ? h('button', { class: 'btn ghost', title: t('עמוד קודם'), onclick: () => this.turn(-1) }, '‹') : null,
       this.e.pages.length > 1 ? h('button', { class: 'btn ghost', title: t('עמוד הבא'), onclick: () => this.turn(1) }, '›') : null,
       h('button', { class: 'btn labeled primary', disabled: this.busy, onclick: () => this.save() }, n ? t('שמירה') : t('סיום'))].filter(Boolean));
+    this.paint();
   }
   turn(d) { this.flush(); this.closePop(); if (d > 0 ? this.e.next() : this.e.prev()) this.v.afterTurn(); this.renderDock(); }
 
@@ -156,8 +161,9 @@ export class ChartWriter {
       // the first stroke: the bar it starts in is the one written in
       const b = this.nearBar(e.clientX, e.clientY);
       this.act = b ? +b.dataset.m : null;
+      var woke = b ? this.wake(this.act, b) : false;
     }
-    this.cur = [this.pt(e)]; this.cur.pen = e.pointerType === 'pen'; this.cur.id = e.pointerId; this.cur.read = read;
+    this.cur = [this.pt(e)]; this.cur.pen = e.pointerType === 'pen'; this.cur.id = e.pointerId; this.cur.read = read; this.cur.woke = !!woke;
     this.strokes.push(this.cur); this.paint();
   }
   dropCur() {
@@ -178,8 +184,11 @@ export class ChartWriter {
     if (!this.cur || e.pointerId !== this.cur.id) return;
     const s = this.cur; this.cur = null;
     const len = s.reduce((a, p, i) => a + (i ? Math.hypot(p.x - s[i - 1].x, p.y - s[i - 1].y) : 0), 0);
+    const tap = len < 8 && s.at(-1).t - s[0].t < 350;
+    // a tap on a red bar: its ink is the ink written again, and the tap is no dot in it
+    if (tap && s.woke) { this.strokes = this.strokes.filter(x => x !== s); this.paint(); this.renderDock(); return; }
     // a tap, not a stroke (alone: with ink in the bar it is a dot of the writing)
-    if (len < 8 && s.at(-1).t - s[0].t < 350 && this.strokes.length === 1) {
+    if (tap && this.strokes.length === 1) {
       this.strokes = []; this.act = null; this.paint();
       const x = e.clientX, y = e.clientY;
       // the tap that turned the ink into chords does only that (the guesses stay open over the chord), unless it
@@ -254,14 +263,29 @@ export class ChartWriter {
       c.fillRect(br.left - r.left, br.top - r.top, br.width, br.height); c.restore();
     }
     // the ink as written: thicker where the pencil presses harder
-    c.strokeStyle = accent; c.fillStyle = accent; c.lineCap = 'round'; c.lineJoin = 'round';
-    for (const s of this.strokes) {
-      if (s.length === 1) { c.beginPath(); c.arc(s[0].x, s[0].y, 1 + 2 * s[0].p, 0, Math.PI * 2); c.fill(); continue; }
-      for (let i = 1; i < s.length; i++) {
-        c.lineWidth = 1.4 + 2.6 * (s[i].p + s[i - 1].p) / 2;
-        c.beginPath(); c.moveTo(s[i - 1].x, s[i - 1].y); c.lineTo(s[i].x, s[i].y); c.stroke();
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    const draw = (list, color) => {
+      c.strokeStyle = color; c.fillStyle = color;
+      for (const s of list) {
+        if (s.length === 1) { c.beginPath(); c.arc(s[0].x, s[0].y, 1 + 2 * s[0].p, 0, Math.PI * 2); c.fill(); continue; }
+        for (let i = 1; i < s.length; i++) {
+          c.lineWidth = 1.4 + 2.6 * (s[i].p + s[i - 1].p) / 2;
+          c.beginPath(); c.moveTo(s[i - 1].x, s[i - 1].y); c.lineTo(s[i].x, s[i].y); c.stroke();
+        }
+      }
+    };
+    // the bars that were not understood (on this page): red, with their ink where it was written
+    if (this.held.size) {
+      const r = this.canvas.getBoundingClientRect();
+      for (const [mi, list] of this.held) {
+        const el = this.v.stage.querySelector(`.cc-bar[data-m="${mi}"]`); if (!el) continue;
+        const br = el.getBoundingClientRect(); const ox = br.left - r.left, oy = br.top - r.top;
+        c.save(); c.globalAlpha = 0.13; c.fillStyle = RED; c.fillRect(ox, oy, br.width, br.height); c.restore();
+        c.save(); c.strokeStyle = RED; c.lineWidth = 2; c.strokeRect(ox + 1, oy + 1, br.width - 2, br.height - 2); c.restore();
+        draw(list.map(s => s.map(p => ({ x: ox + p.fx * br.width, y: oy + p.fy * br.height, p: p.p }))), RED);
       }
     }
+    draw(this.strokes, accent);
   }
 
   // the bar under a point on the screen
@@ -275,29 +299,59 @@ export class ChartWriter {
     // all of it goes in the bar the writing started in, even what ran over its barline
     const bar = this.actEl();
     const all = this.strokes.filter(s => s !== this.cur);
-    this.strokes = this.cur ? [this.cur] : []; this.act = null; this.paint();
-    if (!all.length) return;
+    this.strokes = this.cur ? [this.cur] : []; this.act = null;
+    if (!all.length) { this.paint(); return; }
+    if (!bar) { this.paint(); toast(t('כתבו בתוך תיבה')); return; }
     const r = this.canvas.getBoundingClientRect();
-    if (!bar) { toast(t('כתבו בתוך תיבה')); return; }
     const m = this.e.chart.measures[+bar.dataset.m];
     const br = bar.getBoundingClientRect();
-    let last = null;
-    // the bar written last keeps its guesses: a tap on one of its chords shows them again, also after Save
-    const ink = this.v.lastInk = { score: this.v.scoreId, m: m.i, list: [] };
+    // every chord of the bar has to be clear: one that is not (strokes that are no chord, a letter too far from
+    // any letter known, two chords on one beat) and the bar is not read at all
+    const found = []; let clear = true;
     for (const strokes of splitChords(all)) {
       const cands = recognize(strokes, 4);
-      if (!cands.length) { toast(t('לא זיהיתי את האקורד. אפשר לכתוב שוב, או לגעת בתיבה ולהקליד')); continue; }
+      if (!cands.length || cands[0].chars.some(c => c.d > UNSURE)) { clear = false; break; }
       // where in the bar: the beat under the start of the writing
       let sx = Infinity; for (const s of strokes) for (const p of s) sx = Math.min(sx, p.x);
       const frac = (r.left + sx - br.left) / br.width;
       const col = Math.max(0, Math.min(m.beats - 1, Math.floor(frac * m.beats + 0.3)));
       const at = col * 4 / m.beatType;
-      ink.list = ink.list.filter(x => x.at !== at);
-      ink.list.push({ at, text: cands[0].text, cands });
-      last = this.set(m, at, cands[0].text, { cands, chars: cands[0].chars });
+      if (found.some(f => f.at === at)) { clear = false; break; }
+      found.push({ at, cands });
+    }
+    if (!clear) {
+      // not understood: the bar turns red and keeps its ink, to go on writing in it or to cross out and write again
+      this.hold(m.i, all, r, br);
+      this.renderDock();
+      if (Date.now() - (this.toldRed || 0) > 8000) { this.toldRed = Date.now(); toast(t('לא הבנתי את מה שכתוב בתיבה, והיא מסומנת באדום. אפשר להמשיך לכתוב בה, או לקשקש על הכתב ולכתוב מחדש'), 5000); }
+      return;
+    }
+    // the bar written last keeps its guesses: a tap on one of its chords shows them again, also after Save
+    const ink = this.v.lastInk = { score: this.v.scoreId, m: m.i, list: [] };
+    for (const f of found) {
+      ink.list.push({ at: f.at, text: f.cands[0].text, cands: f.cands });
+      this.set(m, f.at, f.cands[0].text, { cands: f.cands, chars: f.cands[0].chars });
     }
     this.e.show(); this.renderDock();
-    if (last) this.popFor(last);
+  }
+  // ink that was not understood waits in its bar (red), kept by its place in the bar: it stays with the bar when
+  // the page is laid out again
+  hold(mi, strokes, r, br) {
+    this.held.set(mi, strokes.map(s => {
+      const o = s.map(p => ({ fx: (p.x + r.left - br.left) / br.width, fy: (p.y + r.top - br.top) / br.height, p: p.p, t: p.t }));
+      o.pen = s.pen; return o;
+    }));
+  }
+  // the pen is back in a red bar: its ink is the ink being written again
+  wake(mi, bar) {
+    const list = this.held.get(mi); if (!list) return false;
+    this.held.delete(mi);
+    const r = this.canvas.getBoundingClientRect(); const br = bar.getBoundingClientRect();
+    this.strokes = list.map(s => {
+      const o = s.map(p => ({ x: br.left - r.left + p.fx * br.width, y: br.top - r.top + p.fy * br.height, p: p.p, t: p.t }));
+      o.pen = s.pen; return o;
+    });
+    return true;
   }
 
   // an edit: text '' removes the chord there
@@ -430,6 +484,11 @@ export class ChartWriter {
     if (this.busy) return;
     // the ink still in a bar: read now, and saved with the rest
     this.flush();
+    if (this.held.size) {
+      const n = this.held.size;
+      if (!await confirmBox(n === 1 ? t('תיבה אחת מסומנת באדום: מה שכתוב בה לא הובן ולא יישמר. לשמור את השאר?') : t('{n} תיבות מסומנות באדום: מה שכתוב בהן לא הובן ולא יישמר. לשמור את השאר?', { n }), t('שמירה'))) return;
+      this.held.clear(); this.paint();
+    }
     if (!this.changes) return this.stop();
     const gone = [...this.e.gone].sort((a, b) => b - a);
     if (gone.length && !await confirmBox(gone.length === 1 ? t('למחוק את התיבה מהשיר? התווים שבה יימחקו מהפרטיטורה ומכל התפקידים. הגרסה הקודמת נשארת בהיסטוריית הגרסאות.')
@@ -472,15 +531,10 @@ export class ChartWriter {
       for (const ed of eds) {
         const txt = this.fileText(ed.text);
         if (txt == null) continue;
-        // a chord symbol stands on a note or a rest: the nearest one to the beat written on
+        // on the beat it was written on, also in the middle of a long note or rest (msedit: <location>)
         const ev = d.events(staff, ed.m, 0);
         if (!ev) continue;
-        const want = Math.round(ed.at * 480);
-        const starts = ev.events.filter(x => !x.grace).map(x => x.tick);
-        let tick = starts.length ? starts.reduce((a, x) => (Math.abs(x - want) < Math.abs(a - want) || (Math.abs(x - want) === Math.abs(a - want) && x < a) ? x : a), starts[0]) : 0;
-        if (tick !== want) moved++;
-        if (txt && used.has(ed.m + ':' + tick)) { moved++; continue; }
-        if (txt) used.add(ed.m + ':' + tick);
+        const tick = Math.max(0, Math.min(Math.round(ed.at * 480), Math.max(0, ev.len - 1)));
         d.setChordSymbol(staff, ed.m, tick, txt);
       }
       // section names: rehearsal marks, at the start of their bar (in the score and in every part)

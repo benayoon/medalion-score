@@ -194,7 +194,7 @@ const accepts = st => ['root', 'acc', 'q', 'tri', 'sus3', 'sus4', 'bass', 'bassa
 // ---------------------------------------------------------------- strokes → chord symbols
 const bbox = ss => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const s of ss) for (const p of s) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); } return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 }; };
 
-// → [{ text, cost, chars: [{ ch, strokes }] }] best first ("Bb-7", "CΔ7", "F#ø7/E"…)
+// → [{ text, cost, chars: [{ ch, strokes, d }] }] best first (d: how far the strokes are from that character) ("Bb-7", "CΔ7", "F#ø7/E"…)
 export function recognize(strokes, max = 4) {
   const ss = strokes.filter(s => s.length).map(s => (s.length === 1 ? [s[0], { x: s[0].x + 0.5, y: s[0].y + 0.5 }] : s));
   if (!ss.length) return [];
@@ -232,7 +232,7 @@ export function recognize(strokes, max = 4) {
           // characters stand side by side: one inside the one before (the bar of a G read as "C" and "-") is unlikely
           const g = boxes.get(i + ':' + j); let ov = 0;
           if (b.box) ov = Math.max(0, (Math.min(b.box.x1, g.x1) - Math.max(b.box.x0, g.x0)) / Math.max(1, Math.min(b.box.w, g.w)) - 0.25);
-          for (const st of steps(b.st, ch)) next.push({ at: j, st, box: g, cost: b.cost + d + W.char + apart.get(i + ':' + j) + W.overlap * ov, chars: [...b.chars, { ch, strokes: ss.slice(i, j) }] });
+          for (const st of steps(b.st, ch)) next.push({ at: j, st, box: g, cost: b.cost + d + W.char + apart.get(i + ':' + j) + W.overlap * ov, chars: [...b.chars, { ch, strokes: ss.slice(i, j), d }] });
         }
       }
     }

@@ -658,13 +658,41 @@ export class MsDoc {
     const x = this.events(staff, m, 0, f);
     if (!x || !x.voiceEl) return;
     const old = x.marks.find(mk => mk.el.tagName === tag && mk.tick === tick);
-    if (!fill) { if (old) old.el.remove(); return null; }
+    // the note or rest this place is inside of (not at its start): a mark there stands after it in the file,
+    // with <location> steps back to its place (as MuseScore writes a chord symbol in the middle of a long note)
+    const inside = x.events.find(e => !e.grace && e.tick < tick && tick < e.tick + e.ticks);
+    if (!fill) { if (old) { old.el.remove(); if (inside) this.regap(f, x, inside, null, 0); } return null; }
     if (old) { fill(old.el); return null; }
     const el = this.newEl(f, tag);
     fill(el);
+    if (inside) { this.regap(f, x, inside, el, tick); return el; }
     const at = x.events.find(e => e.tick >= tick && !e.grace);
     if (at) at.el.before(el); else x.voiceEl.append(el);
     return el;
+  }
+  // What stands in the file between a note (or rest) and the next one: the marks inside the note's time, each
+  // after a <location> that moves to its place, and the marks at the start of the next note. Written again in
+  // order of time, with one more mark (add, at tick) when given.
+  regap(f, x, ev, add, tick) {
+    const end = ev.tick + ev.ticks;
+    const items = []; const locs = [];
+    let cur = end;
+    for (let c = ev.el.nextElementSibling; c && !/^(Chord|Rest|Tuplet|endTuplet)$/.test(c.tagName); c = c.nextElementSibling) {
+      if (c.tagName === 'location') { const fr = c.querySelector('fractions'); if (!fr) break; cur += fracTicks(fr.textContent); locs.push(c); }
+      else if (c.tagName !== 'eid') items.push({ el: c, tick: cur });
+    }
+    for (const l of locs) l.remove();
+    if (add) items.push({ el: add, tick });
+    const order = items.map((o, i) => [o, i]).sort((a, b) => a[0].tick - b[0].tick || a[1] - b[1]).map(o => o[0]);
+    const loc = d => { const l = f.doc.createElement('location'); const k = f.doc.createElement('fractions'); k.textContent = fracOf(d); l.append(k); return l; };
+    let after = ev.el; cur = end;
+    for (const o of order) {
+      if (o.tick !== cur) { const l = loc(o.tick - cur); after.after(l); after = l; cur = o.tick; }
+      if (after.nextElementSibling !== o.el) after.after(o.el);
+      after = o.el;
+    }
+    // back to the end of the note: for the note that comes next, or for the end of the measure
+    if (cur !== end) after.after(loc(end - cur));
   }
   // rehearsal marks belong to the whole system: in the score on the top staff, in each part on its top staff
   systemTexts(m, tag = 'RehearsalMark') { return this.texts([...this.main.toLocal.keys()][0], m, tag); }
