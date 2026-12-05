@@ -160,8 +160,7 @@ export class ChartWriter {
     if (read || !this.strokes.length) this.v.gest.down(e); else { this.v.gest.off(); this.v.gest.fired = false; }
     if (!read) this.closePop();
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* (no capture for this pointer: fine) */ }
-    // the touch that read the bar before does only that: it draws nothing (whole, until the pen is lifted)
-    if (read) { this.cur = [this.pt(e)]; this.cur.pen = e.pointerType === 'pen'; this.cur.id = e.pointerId; this.cur.read = true; return; }
+    // the touch that read the bar before also writes: it is the first stroke in the bar it touches
     if (!this.strokes.length) {
       // the first stroke: the bar it starts in is the one written in
       const b = this.nearBar(e.clientX, e.clientY);
@@ -190,10 +189,12 @@ export class ChartWriter {
     const s = this.cur; this.cur = null;
     const len = s.reduce((a, p, i) => a + (i ? Math.hypot(p.x - s[i - 1].x, p.y - s[i - 1].y) : 0), 0);
     const tap = len < 8 && s.at(-1).t - s[0].t < 350;
-    // the touch that turned the ink into chords: no ink of its own. As a tap on a chord it opens that chord's
-    // choices, and a second tap still opens the bar to write its notes
-    if (s.read) {
-      if (tap) { const x = e.clientX, y = e.clientY; this.v.gest.tap(e, null); if (this.chordAt(x, y)) this.tapAt(x, y); }
+    // the touch that turned the ink into chords, as a tap and not a stroke: no dot of its own. On a chord it
+    // opens that chord's choices, and a second tap still opens the bar to write its notes
+    if (s.read && tap) {
+      this.strokes = this.strokes.filter(x => x !== s); if (!this.strokes.length) this.act = null;
+      this.paint(); this.renderDock();
+      const x = e.clientX, y = e.clientY; this.v.gest.tap(e, null); if (this.chordAt(x, y)) this.tapAt(x, y);
       return;
     }
     // a tap on a red bar: its ink is the ink written again, and the tap is no dot in it
@@ -320,7 +321,14 @@ export class ChartWriter {
     // every chord of the bar has to be clear: one that is not (strokes that are no chord, a letter too far from
     // any letter known, two chords on one beat) and the bar is not read at all
     const found = []; let clear = true;
-    for (const strokes of splitChords(all)) {
+    // dots and very short lines are no part of a chord (a pen that touched down on its way, a slip): the reading
+    // leaves them out. Short is under an eighth of the tallest stroke (the shortest real strokes, as the bar of an
+    // A, G or #, are about a quarter of a letter's height)
+    const sz = s => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity, l = 0; for (let i = 0; i < s.length; i++) { const p = s[i]; a = Math.min(a, p.x); b = Math.min(b, p.y); c = Math.max(c, p.x); d = Math.max(d, p.y); if (i) l += Math.hypot(p.x - s[i - 1].x, p.y - s[i - 1].y); } return { h: d - b, l }; };
+    const tall = Math.max(...all.map(s => sz(s).h));
+    const real = all.filter(s => { const l = sz(s).l; return l >= 5 && l >= 0.125 * tall; });
+    if (!real.length) { this.paint(); this.renderDock(); return; }
+    for (const strokes of splitChords(real)) {
       const cands = recognize(strokes, 4);
       if (!cands.length || cands[0].chars.some(c => c.d > UNSURE)) { clear = false; break; }
       // where in the bar: the beat under the start of the writing
