@@ -107,8 +107,22 @@ let BASE = null;
 function base() {
   if (!BASE) BASE = [
     ...Object.entries(TEMPLATES).flatMap(([ch, vs]) => vs.map(v => ({ ch, c: cloud(toStrokes(v)), aspect: aspectOf(toStrokes(v)), n: v.length }))),
-    ...Object.entries(HAND).flatMap(([ch, vs]) => vs.map(v => ({ ch, c: cloud(toStrokes(v)), aspect: aspectOf(toStrokes(v)), n: v.length, own: true })))];
+    ...Object.entries(HAND).flatMap(([ch, vs]) => vs.flatMap(v => [v, ...apart(ch, v)].map(w => ({ ch, c: cloud(toStrokes(w)), aspect: aspectOf(toStrokes(w)), n: w.length, own: true }))))];
   return BASE;
+}
+// A letter written as a stem and then the rest (B, D, E, F, P): on the screen the rest often starts a little to
+// the right of the stem, not on it. The samples written in Notes touch it, so each one is also known with its
+// rest moved right by a tenth, a fifth and three tenths of its height.
+const STEMMED = new Set(['B', 'D', 'E', 'F', 'P']);
+function apart(ch, v) {
+  if (!STEMMED.has(ch) || v.length < 2) return [];
+  let y0 = Infinity, y1 = -Infinity; for (const s of v) for (const [, y] of s) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const hh = y1 - y0 || 1;
+  // the stem: a tall thin stroke, written first or last (a B is often its bows and then its stem)
+  const box = s => { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const [x, y] of s) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, y); d = Math.max(d, y); } return { w: b - a, h: d - c }; };
+  const k0 = v.findIndex(s => { const q = box(s); return q.h > 0.55 * hh && q.w < 0.35 * q.h; });
+  if (k0 < 0) return [];
+  return [0.1, 0.2, 0.3].map(f => v.map((s, k) => (k !== k0 ? s.map(([x, y]) => [x + f * hh, y]) : s)));
 }
 function aspectOf(strokes) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -209,9 +223,13 @@ export function recognize(strokes, max = 4) {
       let gap = 0;
       if (j - i > 1) {
         const prev = bbox(ss.slice(i, j - 1)); const last = bbox([ss[j - 1]]);
-        if (last.x0 > prev.x1 + 0.15 * H) break;     // a gap: a new character
+        // a stem alone (tall and thin) and what is written next to it, beside it in height: the rest of a B, D, E,
+        // F may start a little away from its stem
+        const stem = j - i === 2 && prev.h > 0.55 * H && prev.w < 0.35 * prev.h && last.y0 < prev.y1 && last.y1 > prev.y0
+          && Math.min(last.y1, prev.y1) - Math.max(last.y0, prev.y0) > 0.5 * Math.min(prev.h, last.h);
+        if (last.x0 > prev.x1 + (stem ? 0.35 : 0.15) * H) break;     // a gap: a new character
         // strokes side by side rather than over each other: less likely one character
-        gap = Math.max(0, (last.x0 - prev.x1) / H + 0.08);
+        gap = Math.max(0, (last.x0 - prev.x1) / H + 0.08) * (stem ? 0.35 : 1);
       }
       const key = i + ':' + j;
       apart.set(key, (apart.get(i + ':' + (j - 1)) || 0) + gap * W.apart);
