@@ -6,7 +6,7 @@
 // What the hand may write: note heads (hollow, filled, or a quick slanted dash), stems, flags and beams (eighths, sixteenths), a dot
 // after a head, a sharp or flat before it, heads stacked into a chord, a quarter rest (a zigzag), a half or
 // whole rest (a short thick dash on / under a line), an eighth rest (a small "7"). A tap on a note removes it.
-import { h, toast, confirmBox, finePoints } from './ui.js';
+import { h, toast, confirmBox, finePoints, penSurface } from './ui.js';
 import * as store from './store.js';
 import { t } from './i18n.js';
 import { classify } from './ink.js';
@@ -168,6 +168,7 @@ class BarPad {
       h('p', { class: 'bp-hint' }, t('כותבים תווים בעיפרון: ראש (מלא, חלול, או קו קצר באלכסון), קו, דגל או קורה, נקודה, ♯ או ♭ לפני הראש. שתיקות: זיגזג (רבע), קו עבה קצר וישר (חצי / שלם), "7" קטן (שמינית). נגיעה בתו מוחקת אותו.')));
     this.v.el.append(this.el);
     for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click', 'contextmenu']) this.el.addEventListener(ev, e => { e.stopPropagation(); if (ev === 'contextmenu') e.preventDefault(); });
+    penSurface(this.inkC);
     this.inkC.addEventListener('pointerdown', e => this.down(e));
     this.inkC.addEventListener('pointermove', e => this.move(e));
     this.inkC.addEventListener('pointerup', e => this.up(e));
@@ -310,7 +311,13 @@ class BarPad {
   down(e) {
     if (!this.ready || this.locked) return;
     if (e.pointerType !== 'pen' && this.penOnly) return;
-    if (this.cur) return;
+    if (this.cur) {
+      // the pencil after a hand that touched first: the hand's line goes, the pencil writes
+      if (e.pointerType === 'pen' && !this.cur.pen) { this.strokes = this.strokes.filter(x => x !== this.cur); this.cur = null; this.paintInk(); }
+      // a stroke whose lifting never came (Safari loses one now and then): it ended
+      else if (this.cur.id === e.pointerId || this.cur.pen === (e.pointerType === 'pen')) this.cur = null;
+      else return;
+    }
     clearTimeout(this.timer);
     try { this.inkC.setPointerCapture(e.pointerId); } catch { /* (no capture for this pointer: fine) */ }
     this.cur = [this.pt(e)]; this.cur.id = e.pointerId; this.cur.pen = e.pointerType === 'pen'; this.strokes.push(this.cur);

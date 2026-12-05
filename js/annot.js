@@ -2,7 +2,7 @@
 // Every mark is stored in PDF points and anchored to the nearest measure (layout computed from MusicXML),
 // so when a new version is imported the mark moves with its measure. Marks whose measure is gone
 // are flagged for review instead of silently landing in the wrong place.
-import { h, icon, btn, toast, promptBox, sheet, finePoints } from './ui.js';
+import { h, icon, btn, toast, promptBox, sheet, finePoints, penSurface } from './ui.js';
 import * as store from './store.js';
 import { t } from './i18n.js';
 
@@ -156,6 +156,7 @@ export class Annotator {
       return [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10];
     };
     const blocked = e => !this.editing || (store.state.settings.pencilOnly && e.pointerType === 'touch');
+    penSurface(o, () => this.editing);
     o.addEventListener('pointerdown', e => {
       if (blocked(e)) return;
       e.preventDefault(); e.stopPropagation();

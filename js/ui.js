@@ -184,6 +184,16 @@ export function finePoints(e) {
   return co.map(c => ({ clientX: c.clientX + dx, clientY: c.clientY + dy, timeStamp: c.timeStamp, pressure: c.pressure, pointerType: c.pointerType, pointerId: c.pointerId }));
 }
 
+// A surface the Apple Pencil writes on. In Safari the pencil's touches also go to iPadOS: Scribble (handwriting
+// into text) and the text loupe may take a touch for themselves, and then the page gets no pointer events for
+// it at all: a stroke now and then that never shows. Taking the touches here (touch-action alone does not
+// stop that) leaves them to the pointer events. when(e): only these touches (default: all).
+export function penSurface(el, when = () => true) {
+  const take = e => { if (e.cancelable && when(e)) e.preventDefault(); };
+  for (const ev of ['touchstart', 'touchmove', 'touchend']) el.addEventListener(ev, take, { passive: false });
+  el.style.webkitUserSelect = 'none'; el.style.userSelect = 'none'; el.style.webkitTouchCallout = 'none';
+}
+
 export function onLongPress(el, fn, ms = 600) {
   let t = null;
   el.addEventListener('pointerdown', e => { t = setTimeout(() => { t = null; fn(e); }, ms); });

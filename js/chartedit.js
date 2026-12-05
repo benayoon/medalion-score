@@ -3,7 +3,7 @@
 // chord: change it, type it or remove it. "שמירה" writes every chord into the song's MuseScore file (a new
 // version; the one before stays in the history), so live mode and the PDFs have them too. What the player
 // accepts teaches the reader that player's handwriting.
-import { h, toast, confirmBox, promptBox, finePoints } from './ui.js';
+import { h, toast, confirmBox, promptBox, finePoints, penSurface } from './ui.js';
 import * as store from './store.js';
 import { t } from './i18n.js';
 import { recognize, splitChords, setOwnSamples, sampleOf } from './ink.js';
@@ -68,6 +68,7 @@ export class ChartWriter {
     this.ro = new ResizeObserver(() => this.size()); this.ro.observe(this.v.stage);
     const stop = e => e.stopPropagation();
     for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click']) this.canvas.addEventListener(ev, stop);
+    penSurface(this.canvas);
     this.canvas.addEventListener('pointerdown', e => this.down(e));
     this.canvas.addEventListener('pointermove', e => this.move(e));
     this.canvas.addEventListener('pointerup', e => this.up(e));
@@ -143,18 +144,20 @@ export class ChartWriter {
       // the first time a pen writes here: from now on pen only. Anything the hand drew before it is gone
       let known = null; try { known = localStorage.getItem(PEN); } catch { /* */ }
       if (known == null) this.setPen(true);
-      if (this.penOnly) {
-        this.strokes = this.strokes.filter(x => x.pen);
-        if (this.cur && !this.cur.pen) this.cur = null;
-      }
+      if (this.penOnly) this.strokes = this.strokes.filter(x => x.pen);
+      // a hand that touched the screen first is not writing: the pencil is (also with "fingers too")
+      if (this.cur && !this.cur.pen) this.dropCur();
     } else if (this.penOnly) return;
     // while the pencil's ink waits in a bar, a hand on the screen is nothing: it neither writes nor reads the ink
     else if (this.strokes.some(x => x.pen)) return;
-    if (!e.isPrimary || this.cur) return;
+    if (!e.isPrimary) return;
+    // a stroke whose lifting never came (Safari loses one now and then): it ended, and this one is written
+    if (this.cur) { if (this.cur.id === e.pointerId || this.cur.pen === (e.pointerType === 'pen')) this.cur = null; else return; }
     // the pen somewhere else: what was written in the bar before becomes chords
     const read = this.strokes.length && !this.inZone(e.clientX, e.clientY) ? (this.closePop(), this.read(), true) : false;
-    // held still: bars are being picked, not written on (bargest.js; with "pencil only", only the pencil does it)
-    this.v.gest.down(e);
+    // held still: bars are being picked, not written on (bargest.js; with "pencil only", only the pencil does it).
+    // Not while a chord is being written in this bar: a pencil that rests before the next letter is writing
+    if (read || !this.strokes.length) this.v.gest.down(e); else { this.v.gest.off(); this.v.gest.fired = false; }
     if (!read) this.closePop();
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* (no capture for this pointer: fine) */ }
     // the touch that read the bar before does only that: it draws nothing (whole, until the pen is lifted)
